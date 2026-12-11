@@ -1,0 +1,42 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT"
+clientSideOnly=true
+
+[[mods]]
+modId="anonymoustranslator"
+version="1.0"
+displayName="AnonymousTranslator"
+authors="intonico"
+credits="Inspired by TranslateCraft by DarkTea; independently rewritten, redesigned, and expanded under the MIT License by intonico."
+displayTest="IGNORE_ALL_VERSION"
+description='''AnonymousTranslator is a comprehensive client-side real-time translation and localization suite for Minecraft Forge 1.20.1 & modded modpacks.
+
+Core Capabilities:
+• Real-Time Multi-Layer Translation: Translates mod lang keys, dynamic tooltips, UI labels, FTB Quests, Patchouli & GuideME books, advancements, and chat on the fly.
+• Smart AI Cascade & Local AI: Supports Local AI (Ollama / LM Studio), DeepL, Google Gemini, OpenAI / Groq / OpenRouter, with automatic Google Translate fallback, tone presets (Balanced / RPG / Tech / Bilingual), and glossary injection.
+• Interactive In-Game Tools:
+  - Live Translation Editor (Alt + T) with AI Hint & Google comparison
+  - Cache Browser with search, filter, and batch find/replace
+  - Custom Glossary Manager with auto-term suggestions from manual edits
+  - Hold Left Alt to peek original English text anytime
+• Bilingual Search & Mod Compat: Search items in both your language and English across Creative, JEI, REI, and EMI; preserves custom icon fonts, numbers, Roman numerals, and formatting codes.
+• Customizable GUI & HUD Layout: Drag-and-drop visual HUD editor (anchor snapping & scale), draggable & resizable mod windows, and configurable tooltip width.
+• Multiplayer Safety: Online player name protection, command/URL filtering, server rate-limiting, on-demand chat [Translate] buttons, and outgoing chat translation (@en, @ja, @ko, @zh).
+• Modpack Tools: Scoped background prefetching, AI cache upgrading, one-click Resource Pack / FTB Quests / Bundle (.zip) export & import.
+
+Commands: /anonymoustranslator, /at, or /AT (start with "/at guide" or "/at stats").'''
+
+[[dependencies.anonymoustranslator]]
+modId="forge"
+mandatory=true
+versionRange="[47,)"
+ordering="NONE"
+side="CLIENT"
+
+[[dependencies.anonymoustranslator]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1,1.20.2)"
+ordering="NONE"
+side="CLIENT"

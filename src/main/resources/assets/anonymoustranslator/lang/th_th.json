@@ -1,0 +1,7 @@
+{
+  "key.categories.anonymoustranslator": "AnonymousTranslator (แปลภาษา)",
+  "key.anonymoustranslator.live_edit": "เปิดหน้าต่างแก้ไขคำแปลสด (Live Editor)",
+  "key.anonymoustranslator.peek_original": "กดค้างเพื่อแอบดูต้นฉบับภาษาอังกฤษ",
+  "key.anonymoustranslator.toggle_mod": "สลับเปิด/ปิดการแปลภาษา",
+  "key.anonymoustranslator.hud_editor": "เปิดหน้าต่างจัดตำแหน่งและขนาด HUD"
+}

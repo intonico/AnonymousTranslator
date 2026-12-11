@@ -1,0 +1,48 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "org.intonico.anonymoustranslator.mixin.client.compat",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "anonymoustranslator.refmap.json",
+  "client": [
+    "FtbClientTextMixin",
+    "FtbTextComponentParserMixin",
+    "FtbTextUtilsMixin",
+    "FtbQuestMixin",
+    "FtbQuestObjectMixin",
+    "FtbThemeMixin",
+    "FtbTextFieldMixin",
+    "FtbImageIconMixin",
+    "AttributesGuiMixin",
+    "EmiSearchMixin",
+    "EmiTextWidgetMixin",
+    "ReiTooltipArgumentMixin",
+    "ReiTextArgumentMixin",
+    "JadeTooltipMixin",
+    "TheOneProbeElementTextMixin",
+    "JeiIngredientFilterMixin",
+    "JeiPrefixedSearchableMixin",
+    "FancyMenuPlaceholderMixin",
+    "FancyMenuMarkdownMixin",
+    "FancyMenuRandomTextMixin",
+    "FancyMenuImageElementMixin",
+    "CreatePonderUiMixin",
+    "CreateLegacyPonderUiMixin",
+    "PatchouliBookTextParserMixin",
+    "PatchouliBookTextRendererMixin",
+    "PatchouliGuiBookEntryMixin",
+    "PatchouliGuiButtonEntryMixin",
+    "PatchouliBookMixin",
+    "PatchouliTextLayouterMixin",
+    "PatchouliWordMixin",
+    "GuidemeFlowTextMixin",
+    "GuidemeDocumentScreenMixin",
+    "GuidemeLineBuilderMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  },
+  "overwrites": {
+    "requireAnnotations": true
+  }
+}

@@ -1,0 +1,8 @@
+Manifest-Version: 1.0
+Specification-Title: anonymoustranslator
+Specification-Vendor: intonico
+Specification-Version: 1
+Implementation-Title: AnonymousTranslator-Forge
+Implementation-Version: 1.0
+Implementation-Vendor: intonico
+MixinConfigs: anonymoustranslator.client.mixins.json,anonymoustranslator.compat.mixins
