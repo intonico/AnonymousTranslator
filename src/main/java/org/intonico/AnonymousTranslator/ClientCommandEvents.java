@@ -1,9 +1,12 @@
+// --- START OF FILE main/java/org/intonico/anonymoustranslator/ClientCommandEvents.java ---
+
 package org.intonico.anonymoustranslator;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import java.util.ArrayList;
 import java.util.List;
@@ -160,6 +163,7 @@ public class ClientCommandEvents {
                     return 1;
                 }))
                 .then(Commands.literal("stats").executes(ctx -> { StatsManager.showDashboard(); return 1; }))
+                .then(Commands.literal("debugqueue").executes(ctx -> { TranslationManager.debugQueueSummary(); return 1; }))
                 .then(Commands.literal("config").executes(ctx -> {
                     Minecraft.getInstance().execute(() -> Minecraft.getInstance().setScreen(new AnonymousTranslatorConfigScreen(null)));
                     return 1;
@@ -286,7 +290,9 @@ public class ClientCommandEvents {
                                 .then(Commands.literal("quests").executes(ctx -> { PrefetchManager.startPrefetch(PrefetchManager.Scope.QUESTS, null, true, false, false); return 1; }))
                                 .then(Commands.literal("books").executes(ctx -> { PrefetchManager.startPrefetch(PrefetchManager.Scope.BOOKS, null, true, false, false); return 1; }))
                                 .then(Commands.literal("advancements").executes(ctx -> { PrefetchManager.startPrefetch(PrefetchManager.Scope.ADVANCEMENTS, null, true, false, false); return 1; }))
-                                .then(Commands.literal("missing").executes(ctx -> { PrefetchManager.startPrefetchMissing(true); return 1; })))
+                                .then(Commands.literal("missing").executes(ctx -> { PrefetchManager.startPrefetchMissing(true); return 1; }))
+                                .then(Commands.literal("retry").executes(ctx -> { PrefetchManager.startPrefetchMissing(true); return 1; }))
+                                .then(buildModSubtree(true, false)))
                         .then(Commands.literal("estimate")
                                 .executes(ctx -> { PrefetchManager.startPrefetchEstimate(PrefetchManager.Scope.ALL, null); return 1; })
                                 .then(Commands.literal("all").executes(ctx -> { PrefetchManager.startPrefetchEstimate(PrefetchManager.Scope.ALL, null); return 1; }))
@@ -295,52 +301,8 @@ public class ClientCommandEvents {
                                 .then(Commands.literal("quests").executes(ctx -> { PrefetchManager.startPrefetchEstimate(PrefetchManager.Scope.QUESTS, null); return 1; }))
                                 .then(Commands.literal("books").executes(ctx -> { PrefetchManager.startPrefetchEstimate(PrefetchManager.Scope.BOOKS, null); return 1; }))
                                 .then(Commands.literal("advancements").executes(ctx -> { PrefetchManager.startPrefetchEstimate(PrefetchManager.Scope.ADVANCEMENTS, null); return 1; }))
-                                .then(Commands.literal("mod")
-                                        .then(Commands.argument("modid", StringArgumentType.word()).suggests(MOD_ID_SUGGESTIONS)
-                                                .executes(ctx -> {
-                                                    String modid = StringArgumentType.getString(ctx, "modid");
-                                                    PrefetchManager.startPrefetchEstimate(PrefetchManager.Scope.ALL, modid);
-                                                    return 1;
-                                                }))))
-                        .then(Commands.literal("mod")
-                                .then(Commands.argument("modid", StringArgumentType.word()).suggests(MOD_ID_SUGGESTIONS)
-                                        .executes(ctx -> {
-                                            String modid = StringArgumentType.getString(ctx, "modid");
-                                            PrefetchManager.startPrefetchMod(modid, PrefetchManager.Scope.ALL, false, false);
-                                            return 1;
-                                        })
-                                        .then(Commands.literal("all").executes(ctx -> {
-                                            PrefetchManager.startPrefetchMod(StringArgumentType.getString(ctx, "modid"), PrefetchManager.Scope.ALL, false, false);
-                                            return 1;
-                                        }))
-                                        .then(Commands.literal("lang").executes(ctx -> {
-                                            PrefetchManager.startPrefetchMod(StringArgumentType.getString(ctx, "modid"), PrefetchManager.Scope.LANG, false, false);
-                                            return 1;
-                                        }))
-                                        .then(Commands.literal("items").executes(ctx -> {
-                                            PrefetchManager.startPrefetchMod(StringArgumentType.getString(ctx, "modid"), PrefetchManager.Scope.ITEMS, false, false);
-                                            return 1;
-                                        }))
-                                        .then(Commands.literal("quests").executes(ctx -> {
-                                            PrefetchManager.startPrefetchMod(StringArgumentType.getString(ctx, "modid"), PrefetchManager.Scope.QUESTS, false, false);
-                                            return 1;
-                                        }))
-                                        .then(Commands.literal("books").executes(ctx -> {
-                                            PrefetchManager.startPrefetchMod(StringArgumentType.getString(ctx, "modid"), PrefetchManager.Scope.BOOKS, false, false);
-                                            return 1;
-                                        }))
-                                        .then(Commands.literal("advancements").executes(ctx -> {
-                                            PrefetchManager.startPrefetchMod(StringArgumentType.getString(ctx, "modid"), PrefetchManager.Scope.ADVANCEMENTS, false, false);
-                                            return 1;
-                                        }))
-                                        .then(Commands.literal("ai").executes(ctx -> {
-                                            PrefetchManager.startPrefetchMod(StringArgumentType.getString(ctx, "modid"), PrefetchManager.Scope.ALL, true, false);
-                                            return 1;
-                                        }))
-                                        .then(Commands.literal("estimate").executes(ctx -> {
-                                            PrefetchManager.startPrefetchMod(StringArgumentType.getString(ctx, "modid"), PrefetchManager.Scope.ALL, false, true);
-                                            return 1;
-                                        }))))
+                                .then(buildModSubtree(false, true)))
+                        .then(buildModSubtree(false, false))
                         .then(Commands.literal("cancel").executes(ctx -> { PrefetchManager.cancelPrefetch(); return 1; })))
                 .then(Commands.literal("edit").executes(ctx -> {
                     Minecraft mc = Minecraft.getInstance();
@@ -353,6 +315,68 @@ public class ClientCommandEvents {
                     }
                     return 1;
                 }));
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> buildModSubtree(boolean aiOnly, boolean dryRun) {
+        RequiredArgumentBuilder<CommandSourceStack, String> modIdArg = Commands.argument("modid", StringArgumentType.word())
+                .suggests(MOD_ID_SUGGESTIONS)
+                .executes(ctx -> {
+                    PrefetchManager.startPrefetchMod(StringArgumentType.getString(ctx, "modid"), PrefetchManager.Scope.ALL, aiOnly, dryRun);
+                    return 1;
+                });
+
+        for (PrefetchManager.Scope scope : PrefetchManager.Scope.values()) {
+            String scopeLit = scope.name().toLowerCase(Locale.ROOT);
+            LiteralArgumentBuilder<CommandSourceStack> scopeNode = Commands.literal(scopeLit)
+                    .executes(ctx -> {
+                        PrefetchManager.startPrefetchMod(StringArgumentType.getString(ctx, "modid"), scope, aiOnly, dryRun);
+                        return 1;
+                    });
+            if (!aiOnly && !dryRun) {
+                scopeNode.then(Commands.literal("ai").executes(ctx -> {
+                    PrefetchManager.startPrefetchMod(StringArgumentType.getString(ctx, "modid"), scope, true, false);
+                    return 1;
+                }));
+                scopeNode.then(Commands.literal("estimate").executes(ctx -> {
+                    PrefetchManager.startPrefetchMod(StringArgumentType.getString(ctx, "modid"), scope, false, true);
+                    return 1;
+                }));
+            }
+            modIdArg.then(scopeNode);
+        }
+
+        if (!aiOnly && !dryRun) {
+            LiteralArgumentBuilder<CommandSourceStack> modAiNode = Commands.literal("ai")
+                    .executes(ctx -> {
+                        PrefetchManager.startPrefetchMod(StringArgumentType.getString(ctx, "modid"), PrefetchManager.Scope.ALL, true, false);
+                        return 1;
+                    });
+            LiteralArgumentBuilder<CommandSourceStack> modEstNode = Commands.literal("estimate")
+                    .executes(ctx -> {
+                        PrefetchManager.startPrefetchMod(StringArgumentType.getString(ctx, "modid"), PrefetchManager.Scope.ALL, false, true);
+                        return 1;
+                    });
+            for (PrefetchManager.Scope scope : PrefetchManager.Scope.values()) {
+                String scopeLit = scope.name().toLowerCase(Locale.ROOT);
+                modAiNode.then(Commands.literal(scopeLit).executes(ctx -> {
+                    PrefetchManager.startPrefetchMod(StringArgumentType.getString(ctx, "modid"), scope, true, false);
+                    return 1;
+                }));
+                modEstNode.then(Commands.literal(scopeLit).executes(ctx -> {
+                    PrefetchManager.startPrefetchMod(StringArgumentType.getString(ctx, "modid"), scope, false, true);
+                    return 1;
+                }));
+            }
+            modIdArg.then(modAiNode);
+            modIdArg.then(modEstNode);
+        } else if (aiOnly && !dryRun) {
+            modIdArg.then(Commands.literal("estimate").executes(ctx -> {
+                PrefetchManager.startPrefetchMod(StringArgumentType.getString(ctx, "modid"), PrefetchManager.Scope.ALL, true, true);
+                return 1;
+            }));
+        }
+
+        return Commands.literal("mod").then(modIdArg);
     }
 
     private static int setChatMode(String mode) {

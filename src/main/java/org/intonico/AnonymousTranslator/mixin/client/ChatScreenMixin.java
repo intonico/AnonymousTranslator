@@ -1,3 +1,5 @@
+// --- START OF FILE main/java/org/intonico/anonymoustranslator/mixin/client/ChatScreenMixin.java ---
+
 package org.intonico.anonymoustranslator.mixin.client;
 
 import java.util.Locale;
@@ -5,6 +7,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.ChatScreen;
@@ -12,6 +15,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import org.intonico.anonymoustranslator.AICascadeManager;
 import org.intonico.anonymoustranslator.AnonymousTranslatorConfig;
+import org.intonico.anonymoustranslator.TranslationManager;
 import org.intonico.anonymoustranslator.client.TextLayout;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -48,6 +52,9 @@ public abstract class ChatScreenMixin extends Screen {
     @Unique
     private boolean anonymoustranslator$translating = false;
 
+    @Unique
+    private int anonymoustranslator$skipDepth = 0;
+
     protected ChatScreenMixin(Component title) {
         super(title);
     }
@@ -68,10 +75,30 @@ public abstract class ChatScreenMixin extends Screen {
         this.addRenderableWidget(this.anonymoustranslator$translateBtn);
     }
 
+    @Inject(method = "render(Lnet/minecraft/client/gui/GuiGraphics;IIF)V", at = @At("HEAD"), require = 0)
+    private void anonymoustranslator$beforeRenderChatScreen(GuiGraphics graphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
+        if (AnonymousTranslatorConfig.get().safeScreenProtection) {
+            TranslationManager.pushSkipLiterals();
+            this.anonymoustranslator$skipDepth++;
+        }
+    }
+
+    @Inject(method = "render(Lnet/minecraft/client/gui/GuiGraphics;IIF)V", at = @At("RETURN"), require = 0)
+    private void anonymoustranslator$afterRenderChatScreen(GuiGraphics graphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
+        if (this.anonymoustranslator$skipDepth > 0) {
+            this.anonymoustranslator$skipDepth--;
+            TranslationManager.popSkipLiterals();
+        }
+    }
+
     @Inject(method = "removed()V", at = @At("HEAD"), require = 0)
     private void anonymoustranslator$onRemoved(CallbackInfo ci) {
         this.anonymoustranslator$reqToken++;
         this.anonymoustranslator$translating = false;
+        while (this.anonymoustranslator$skipDepth > 0) {
+            this.anonymoustranslator$skipDepth--;
+            TranslationManager.popSkipLiterals();
+        }
     }
 
     @Inject(method = "handleChatInput(Ljava/lang/String;Z)Z", at = @At("HEAD"), cancellable = true, require = 0)

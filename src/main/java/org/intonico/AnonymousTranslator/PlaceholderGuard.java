@@ -1,3 +1,5 @@
+// --- START OF FILE main/java/org/intonico/anonymoustranslator/PlaceholderGuard.java ---
+
 package org.intonico.anonymoustranslator;
 
 import java.util.ArrayList;
@@ -14,8 +16,8 @@ public final class PlaceholderGuard {
     );
 
     private static final Pattern TECH_UNITS = Pattern.compile(
-            "\\b(?:[kMGT]?(?:FE|RF)(?:/[tsp])?|[kMGT]?mB(?:/[ts])?|EU/[tp]|AE/t|CF/t|IF/t|[uµ]I/t|J/t|TPS|FPS|MSPT)\\b"
-                    + "|(?<=\\{\\{(?:N|AT|TC)\\d{1,3}\\}\\}\\s{0,1}|(?:^|[^A-Za-z_])\\d{1,12}\\s{0,1})(?:EU|AE|CF|IF|FE|RF|fe|rf|mB|mb)(?:/[tsp])?\\b"
+            "\\b(?:[kMGT]?(?:FE|RF|SU)(?:/[tsp])?|[kMGT]?(?:mB|B)/[ts]|[kMGT]?mB|(?-i:[kMG]?)(?:EU|AE|CF|IF|HU|KU|LU)/[tp]|[uµ]I/t|[kMG]?J/[ts]|(?-i:[kMG](?:W|J|SU))|TPS|FPS|MSPT|RPM|DPS|HPS|XP/s|mbar)\\b"
+                    + "|(?<=\\{\\{(?:N|AT|TC)\\d{1,3}\\}\\}\\s{0,1}|(?:^|[^A-Za-z_])\\d{1,12}\\s{0,1})(?:EU|AE|CF|IF|FE|RF|SU|fe|rf|mB|mb|mL|RPM|rpm|HU|KU|LU)(?:/[tsp])?(?![A-Za-z0-9_])"
     );
 
     private static final Pattern PLACEHOLDERS = Pattern.compile(
@@ -33,14 +35,51 @@ public final class PlaceholderGuard {
                     + "|\\b(?:play|mc|join|hub|eu|na|us|as)\\.[A-Za-z0-9-]+\\.[A-Za-z]{2,}(?::\\d+)?\\b"
                     + "|(?<=^|\\s)/[A-Za-z][A-Za-z0-9_:-]*"
                     + "|\\b\\d{1,2}:\\d{2}(?::\\d{2})?\\b"
+                    + "|(?<=\\{\\{(?:N|AT|TC)\\d{1,3}\\}\\}|\\d)\\s?°[CFK](?![A-Za-z0-9_])"
+                    + "|(?<=\\{\\{(?:N|AT|TC)\\d{1,3}\\}\\}|\\d)[AVWJ](?![A-Za-z0-9_])"
+                    + "|(?:♥|❤|⚡|💧|🛡|⚔|★|☆|✦|❖)\\uFE0F?"
+    );
+
+    private static final Pattern EDGE_LEADING_CODES = Pattern.compile(
+            "^(?:\\s|§x(?:§[0-9a-fA-F]){6}|§[0-9a-fk-orxKORX]|&x(?:&[0-9a-fA-F]){6}|&#[0-9a-fA-F]{6}|&[0-9a-fk-orxKORX])+"
+    );
+    private static final Pattern EDGE_TRAILING_CODES = Pattern.compile(
+            "(?:\\s|§x(?:§[0-9a-fA-F]){6}|§[0-9a-fk-orxKORX]|&x(?:&[0-9a-fA-F]){6}|&#[0-9a-fA-F]{6}|&[0-9a-fk-orxKORX])+$"
     );
 
     private static final Pattern RESTORE_PATTERN = Pattern.compile(
-            "\\{\\{\\s*(?:AT|TC)\\s*(\\d+)\\s*\\}\\}|⟦\\s*(\\d+)\\s*⟧|\\[\\[\\s*(\\d+)\\s*\\]\\]"
+            "(?i)\\{\\{?\\s*(?:AT|TC)\\s*(\\d+)\\s*\\}?\\}|⟦\\s*(\\d+)\\s*⟧|\\[\\[\\s*(\\d+)\\s*\\]\\]"
     );
     private static final Pattern NUMERIC_ENTITY = Pattern.compile("&#(x?[0-9a-fA-F]+);");
 
     private PlaceholderGuard() {}
+
+    public record EdgeFormatting(String prefix, String core, String suffix) {}
+
+    public static EdgeFormatting extractEdgeFormatting(String text) {
+        if (text == null || text.isEmpty()) {
+            return new EdgeFormatting("", text == null ? "" : text, "");
+        }
+        if (text.contains("§x§4§1§5§4") || text.contains("§x§7§C§A§F")) {
+            return new EdgeFormatting("", text, "");
+        }
+
+        int start = 0;
+        Matcher lead = EDGE_LEADING_CODES.matcher(text);
+        if (lead.find()) {
+            start = lead.end();
+        }
+        if (start >= text.length()) {
+            return new EdgeFormatting(text, "", "");
+        }
+
+        int end = text.length();
+        Matcher trail = EDGE_TRAILING_CODES.matcher(text);
+        if (trail.find() && trail.start() > start) {
+            end = trail.start();
+        }
+        return new EdgeFormatting(text.substring(0, start), text.substring(start, end), text.substring(end));
+    }
 
     public static Result protect(String text) {
         return protect(text, TranslationManager.getGoogleLang());
@@ -245,7 +284,7 @@ public final class PlaceholderGuard {
         String result = decodeHtmlEntities(text);
         result = result.replace('\u00A0', ' ');
         result = result.replaceAll("[\\u200B-\\u200D\\u2060\\uFEFF]", "");
-        result = result.replaceAll("\\{\\{\\s*(?:AT|TC)\\s*\\d+\\s*\\}\\}", "");
+        result = result.replaceAll("(?i)\\{\\{?\\s*(?:AT|TC)\\s*\\d+\\s*\\}?\\}", "");
         result = result.replaceAll("⟦\\s*\\d+\\s*⟧", "");
         result = result.replaceAll("[ \\t\\x0B\\f]+", " ");
         result = result.replaceAll(" +([,.;:!?…])", "$1");

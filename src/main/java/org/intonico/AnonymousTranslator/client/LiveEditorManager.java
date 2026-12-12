@@ -1,3 +1,5 @@
+// --- START OF FILE main/java/org/intonico/anonymoustranslator/client/LiveEditorManager.java ---
+
 package org.intonico.anonymoustranslator.client;
 
 import java.util.ArrayList;
@@ -176,7 +178,8 @@ public final class LiveEditorManager {
         String altKey = null;
         String origText = resolveEnglishText(comp, raw);
 
-        if (comp.getContents() instanceof TranslatableContents tc) {
+        TranslatableContents tc = extractSingleTranslatable(comp);
+        if (tc != null) {
             String key = tc.getKey();
             String en = TranslationManager.getEnglishTranslation(key);
             boolean isRealKey = (en != null && !en.isBlank())
@@ -232,6 +235,46 @@ public final class LiveEditorManager {
         }
 
         return new EditableLine(label, lineKey, altKey, TranslationContext.describe(lineKey, origText), origText, currentTrans);
+    }
+
+    private static TranslatableContents extractSingleTranslatable(Component comp) {
+        if (comp == null) return null;
+        if (comp.getContents() instanceof TranslatableContents tc) {
+            return tc;
+        }
+        if (comp.getContents() instanceof LiteralContents lit && !lit.text().isBlank()) {
+            return null;
+        }
+        TranslatableContents found = null;
+        for (Component sib : comp.getSiblings()) {
+            if (sib == null) continue;
+            TranslatableContents sub = extractSingleTranslatable(sib);
+            if (sub != null) {
+                if (found != null) {
+                    return null;
+                }
+                found = sub;
+            } else if (!isEffectivelyEmpty(sib)) {
+                return null;
+            }
+        }
+        return found;
+    }
+
+    private static boolean isEffectivelyEmpty(Component comp) {
+        if (comp == null) return true;
+        if (comp.getContents() instanceof LiteralContents lit && !lit.text().isBlank()) {
+            return false;
+        }
+        if (comp.getContents() instanceof TranslatableContents) {
+            return false;
+        }
+        for (Component sib : comp.getSiblings()) {
+            if (!isEffectivelyEmpty(sib)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static String lookupCurrentTranslation(String primaryKey, String altKey, String fallbackRaw) {
@@ -421,7 +464,8 @@ public final class LiveEditorManager {
     private static String resolveTitleKey(ItemStack stack, String rawTitle) {
         if (stack != null && !stack.isEmpty() && !stack.hasCustomHoverName()) {
             Component hover = stack.getHoverName();
-            if (hover != null && hover.getContents() instanceof TranslatableContents tc && tc.getArgs().length == 0) {
+            TranslatableContents tc = extractSingleTranslatable(hover);
+            if (tc != null && tc.getArgs().length == 0) {
                 return tc.getKey();
             }
             if (TranslationManager.getEnglishTranslation(stack.getDescriptionId()) != null

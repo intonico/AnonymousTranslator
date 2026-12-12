@@ -14,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -62,6 +63,7 @@ public class TranslationManager {
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
     private static final Type CACHE_TYPE = new TypeToken<Map<String, String>>() {}.getType();
+    private static final Type SKIPPED_TYPE = new TypeToken<List<String>>() {}.getType();
     private static final int MAX_NORMAL_QUEUE_SIZE = 2048;
     private static final int MAX_FAILED_CACHE_SIZE = 50_000;
 
@@ -173,6 +175,7 @@ public class TranslationManager {
     private static final AtomicBoolean ENGLISH_CAPTURED = new AtomicBoolean(false);
     private static final AtomicInteger UNSAVED = new AtomicInteger();
     private static final AtomicInteger UNSAVED_OVERRIDES = new AtomicInteger();
+    private static final AtomicInteger UNSAVED_SKIPPED = new AtomicInteger();
     private static final AtomicInteger LAYOUT_GENERATION = new AtomicInteger();
     private static final AtomicInteger CACHE_EPOCH = new AtomicInteger();
     private static final AtomicInteger TICK_EPOCH = new AtomicInteger();
@@ -199,6 +202,12 @@ public class TranslationManager {
     private static final Pattern RESOURCE_ID = Pattern.compile("^[a-z0-9_.-]+:[a-z0-9_./-]+$");
     private static final Pattern LIST_PREFIX = Pattern.compile("^\\d+[.)]\\s.*");
     private static final Pattern SLASH_COMMAND = Pattern.compile("^/[A-Za-z][A-Za-z0-9_:-]*(?:\\s+[A-Za-z0-9_@.:-]+){0,3}$");
+    private static final Pattern SEARCH_PREFIX_TOKEN = Pattern.compile("^[@#$^][A-Za-z0-9_.:/-]+$");
+    private static final Pattern VERSION_TOKEN = Pattern.compile("^v?\\d+(?:\\.\\d+)+(?:[-+._][A-Za-z0-9]+)*$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern COORD_OR_HUD_METRIC = Pattern.compile(
+            "^(?:(?:XYZ|X|Y|Z|FPS|TPS|MSPT|PING|Chunk|Pos|Block|Region)\\s*:?\\s*|[-+.,/\\s\\[\\]()~|]|\\{\\{N\\d+\\}\\})+$",
+            Pattern.CASE_INSENSITIVE
+    );
     private static final Pattern SERVER_LINK_OR_IP = Pattern.compile(
             "^(?:(?:https?://)?(?:discord\\.gg|dsc\\.gg|bit\\.ly|youtu\\.be)/\\S+|(?:play|mc|join|hub|eu|na|us|as)\\.[A-Za-z0-9-]+\\.[A-Za-z]{2,}(?::\\d+)?|\\d{1,3}(?:\\.\\d{1,3}){3}(?::\\d+)?)$",
             Pattern.CASE_INSENSITIVE
@@ -275,10 +284,15 @@ public class TranslationManager {
     }
 
     public static void clearTransientFailures() {
+        boolean hadFailed = !FAILED.isEmpty();
         FAILED.clear();
         FAIL_COUNTS.clear();
         RETRY_AFTER.clear();
         clearL1Caches(true);
+        if (hadFailed) {
+            UNSAVED_SKIPPED.incrementAndGet();
+            IO_POOL.execute(TranslationManager::saveDiskCache);
+        }
         LAYOUT_GENERATION.incrementAndGet();
     }
 
@@ -439,9 +453,10 @@ public class TranslationManager {
             if (FAILED.size() > MAX_FAILED_CACHE_SIZE) {
                 FAILED.clear();
                 PERMANENT_SKIP_L1.clear();
+                UNSAVED_SKIPPED.incrementAndGet();
             }
         }
-        if (!translationActive || (UNSAVED.get() <= 0 && UNSAVED_OVERRIDES.get() <= 0)) return;
+        if (!translationActive || (UNSAVED.get() <= 0 && UNSAVED_OVERRIDES.get() <= 0 && UNSAVED_SKIPPED.get() <= 0)) return;
         if (now - lastAutoSaveMs >= AUTO_SAVE_INTERVAL_MS) {
             lastAutoSaveMs = now;
             IO_POOL.execute(TranslationManager::saveDiskCache);
@@ -489,7 +504,7 @@ public class TranslationManager {
         translationActive = (AnonymousTranslatorConfig.get().enabled && !"en".equalsIgnoreCase(googleLang));
 
         if (!effectiveLang.equals(prevLang)) {
-            if (wasActive && (UNSAVED.get() > 0 || UNSAVED_OVERRIDES.get() > 0)) {
+            if (wasActive && (UNSAVED.get() > 0 || UNSAVED_OVERRIDES.get() > 0 || UNSAVED_SKIPPED.get() > 0)) {
                 saveDiskCacheFor(prevLang);
             }
             CACHE_EPOCH.incrementAndGet();
@@ -576,11 +591,22 @@ public class TranslationManager {
         if ("en_us_loaded".equalsIgnoreCase(langCode)) {
             ENGLISH_CAPTURED.set(true);
             englishTranslations = new HashMap<>(currentMap);
+            rebuildReverseCache();
             return;
         }
         if (ENGLISH_CAPTURED.compareAndSet(false, true)) {
             englishTranslations = new HashMap<>(currentMap);
+            rebuildReverseCache();
         }
+    }
+
+    private static void rebuildReverseCache() {
+        if (CACHE.isEmpty()) {
+            return;
+        }
+        REVERSE_CACHE.clear();
+        REVERSE_TEMPLATE_CACHE.clear();
+        CACHE.forEach(TranslationManager::recordReverseMapping);
     }
 
     public static void loadVanillaKeys(ResourceManager resourceManager) {
@@ -613,7 +639,7 @@ public class TranslationManager {
         return englishTranslations.containsKey(key)
                 || isMissingLangKey(key)
                 || CACHE.containsKey(key)
-                || PENDING.contains(key) // wait — let's use contains directly below
+                || PENDING.contains(key)
                 || FAILED.contains(key)
                 || RETRY_AFTER.containsKey(key);
     }
@@ -1361,12 +1387,18 @@ public class TranslationManager {
             return false;
         }
 
-        List<AICascadeManager.TranslationEntry> entries = new ArrayList<>(batch.size());
+        record JobWithCtx(Job job, String ctx) {}
+        List<JobWithCtx> ordered = new ArrayList<>(batch.size());
         for (Job job : batch) {
-            entries.add(new AICascadeManager.TranslationEntry(
-                    TranslationContext.describe(job.key, job.text),
-                    job.text
-            ));
+            ordered.add(new JobWithCtx(job, TranslationContext.describe(job.key, job.text)));
+        }
+        if (ordered.size() > 2) {
+            ordered.sort(Comparator.comparing(JobWithCtx::ctx, String.CASE_INSENSITIVE_ORDER));
+        }
+
+        List<AICascadeManager.TranslationEntry> entries = new ArrayList<>(ordered.size());
+        for (JobWithCtx item : ordered) {
+            entries.add(new AICascadeManager.TranslationEntry(item.ctx(), item.job().text()));
         }
 
         AICascadeManager.BatchResult result;
@@ -1374,15 +1406,15 @@ public class TranslationManager {
             result = AICascadeManager.translateBatchDetailed(entries, lang);
         } catch (Exception e) {
             AnonymousTranslator.LOGGER.debug("Batch translate failed", e);
-            for (Job job : batch) {
-                markTransientFailure(job.key, 15_000L);
-                PENDING.remove(job.key);
+            for (JobWithCtx item : ordered) {
+                markTransientFailure(item.job().key, 15_000L);
+                PENDING.remove(item.job().key);
             }
             return false;
         }
 
         if (CACHE_EPOCH.get() != batchEpoch || !translationActive) {
-            for (Job job : batch) PENDING.remove(job.key);
+            for (JobWithCtx item : ordered) PENDING.remove(item.job().key);
             return false;
         }
 
@@ -1393,23 +1425,23 @@ public class TranslationManager {
             boolean googleBackoffOnly = GoogleTranslator.isBackingOff() && !AICascadeManager.hasReadyNonGoogleProvider();
             if (googleBackoffOnly) {
                 long retryAt = System.currentTimeMillis() + Math.max(15_000L, GoogleTranslator.getBackoffRemainingMs() + 2_000L);
-                for (Job job : batch) {
-                    RETRY_AFTER.put(job.key, retryAt);
-                    PENDING.remove(job.key);
+                for (JobWithCtx item : ordered) {
+                    RETRY_AFTER.put(item.job().key, retryAt);
+                    PENDING.remove(item.job().key);
                 }
             } else {
-                for (Job job : batch) {
-                    markTransientFailure(job.key, 15_000L);
-                    PENDING.remove(job.key);
+                for (JobWithCtx item : ordered) {
+                    markTransientFailure(item.job().key, 15_000L);
+                    PENDING.remove(item.job().key);
                 }
             }
             return false;
         }
 
         int addedCount = 0;
-        int count = Math.min(batch.size(), translated.size());
+        int count = Math.min(ordered.size(), translated.size());
         for (int i = 0; i < count; i++) {
-            Job job = batch.get(i);
+            Job job = ordered.get(i).job();
             String value = translated.get(i);
             boolean keepPendingForRetry = false;
             if (OVERRIDES.containsKey(job.key)) {
@@ -1443,6 +1475,9 @@ public class TranslationManager {
                     recordReverseMapping(job.key, cleaned);
                     RETRY_AFTER.remove(job.key);
                     FAIL_COUNTS.remove(job.key);
+                    if (FAILED.remove(job.key)) {
+                        UNSAVED_SKIPPED.incrementAndGet();
+                    }
                     UNSAVED.incrementAndGet();
                     addedCount++;
                 }
@@ -1457,8 +1492,8 @@ public class TranslationManager {
                 PENDING.remove(job.key);
             }
         }
-        for (int i = count; i < batch.size(); i++) {
-            Job missingJob = batch.get(i);
+        for (int i = count; i < ordered.size(); i++) {
+            Job missingJob = ordered.get(i).job();
             PENDING.remove(missingJob.key);
             markTransientFailure(missingJob.key, 15_000L);
         }
@@ -1478,7 +1513,9 @@ public class TranslationManager {
     private static void markPermanentIfRepeated(String key, long delayMs) {
         int count = FAIL_COUNTS.merge(key, 1, Integer::sum);
         if (count >= 3) {
-            FAILED.add(key);
+            if (FAILED.add(key)) {
+                UNSAVED_SKIPPED.incrementAndGet();
+            }
             FAIL_COUNTS.remove(key);
             RETRY_AFTER.remove(key);
         } else {
@@ -1517,6 +1554,9 @@ public class TranslationManager {
                 recordReverseMapping(job.key, cleaned);
                 RETRY_AFTER.remove(job.key);
                 FAIL_COUNTS.remove(job.key);
+                if (FAILED.remove(job.key)) {
+                    UNSAVED_SKIPPED.incrementAndGet();
+                }
                 UNSAVED.incrementAndGet();
                 clearL1Caches(false);
                 LAYOUT_GENERATION.incrementAndGet();
@@ -1569,7 +1609,18 @@ public class TranslationManager {
         if (NON_TRANSLATABLE_WORDS.contains(visible.toLowerCase(Locale.ROOT))) return false;
         if (visible.startsWith("{") || visible.startsWith("http")) return false;
         if (visible.startsWith("[") && visible.indexOf(' ') < 0) return false;
-        if (SLASH_COMMAND.matcher(visible).matches() || SERVER_LINK_OR_IP.matcher(visible).matches()) return false;
+        if (SLASH_COMMAND.matcher(visible).matches()
+                || SEARCH_PREFIX_TOKEN.matcher(visible).matches()
+                || VERSION_TOKEN.matcher(visible).matches()
+                || SERVER_LINK_OR_IP.matcher(visible).matches()) {
+            return false;
+        }
+        if (text.contains("{{N") || text.indexOf(':') >= 0) {
+            String plainKeepTokens = stripLegacyFormatting(text);
+            if (!plainKeepTokens.isEmpty() && COORD_OR_HUD_METRIC.matcher(plainKeepTokens).matches()) {
+                return false;
+            }
+        }
 
         boolean hasCjk = hasCjkOrHangul(visible);
         if (hasCjk) {
@@ -1596,12 +1647,47 @@ public class TranslationManager {
         return visible.length() >= 3;
     }
 
+    private static String stripLegacyFormatting(String text) {
+        if (text == null || text.isEmpty()) return "";
+        if (text.indexOf('§') < 0 && text.indexOf('&') < 0) return text.trim();
+        String stripped = FORMAT_HEX.matcher(text).replaceAll("");
+        stripped = FORMAT_HTML_COLOR.matcher(stripped).replaceAll("");
+        return FORMAT_CODE.matcher(stripped).replaceAll("").trim();
+    }
+
     public static boolean isTranslatableLiteralText(String text) {
         return text != null && !isModName(text) && !isLikelyWrapFragment(text, false) && looksLikeTranslatableLiteral(text, false);
     }
 
     public static boolean isKeyFormat(String key) {
         return key != null && isMissingLangKey(key);
+    }
+
+    private static boolean looksLikeLangKey(String key) {
+        if (key == null || key.length() < 3 || key.indexOf(' ') >= 0) {
+            return false;
+        }
+        if (isMissingLangKey(key) || englishTranslations.containsKey(key) || VANILLA_KEYS.contains(key)) {
+            return true;
+        }
+        int dot = key.indexOf('.');
+        if (dot <= 0 || dot >= key.length() - 1) {
+            return false;
+        }
+        boolean hasLetter = false;
+        for (int i = 0; i < key.length(); i++) {
+            char c = key.charAt(i);
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+                hasLetter = true;
+            } else if (c != '.' && c != '_' && c != '-' && c != ':' && (c < '0' || c > '9')) {
+                return false;
+            }
+        }
+        if (!hasLetter) {
+            return false;
+        }
+        String lastSegment = key.substring(key.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+        return !NON_KEY_EXTENSIONS.contains(lastSegment);
     }
 
     private static boolean isModName(String text) {
@@ -1684,7 +1770,7 @@ public class TranslationManager {
         char first = text.charAt(0);
         char last = text.charAt(text.length() - 1);
         if (last == '-' && text.length() > 1 && Character.isLetter(text.charAt(text.length() - 2))) return true;
-        if (first == '-' && text.length() > 1 && !Character.isWhitespace(text.charAt(1))) return true;
+        if (first == '-' && text.length() > 1 && Character.isLetter(text.charAt(1))) return true;
 
         String visible = visibleText(text).trim();
         if (visible.isEmpty()) return true;
@@ -1861,9 +1947,24 @@ public class TranslationManager {
         if (lower.startsWith("ko")) return hasHangul(text);
         if (lower.startsWith("ja")) return hasKana(text);
         if (lower.startsWith("zh")) return hasHan(text);
+        if (lower.startsWith("vi")) return hasVietnamese(text);
         if (lower.startsWith("ru") || lower.startsWith("uk") || lower.startsWith("be")
                 || lower.startsWith("bg") || lower.startsWith("mk") || lower.startsWith("sr")) {
             return hasCyrillic(text);
+        }
+        return false;
+    }
+
+    private static boolean hasVietnamese(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if ((c >= '\u1EA0' && c <= '\u1EF9')
+                    || c == '\u0102' || c == '\u0103'
+                    || c == '\u0110' || c == '\u0111'
+                    || c == '\u01A0' || c == '\u01A1'
+                    || c == '\u01AF' || c == '\u01B0') {
+                return true;
+            }
         }
         return false;
     }
@@ -1964,6 +2065,10 @@ public class TranslationManager {
         return ForgePlatform.modConfigDir().resolve("sources_" + lang + ".json");
     }
 
+    private static Path skippedFile(String lang) {
+        return ForgePlatform.modConfigDir().resolve("skipped_" + lang + ".json");
+    }
+
     private static void loadDiskCache(String lang) {
         Path path = cacheFile(lang);
         if (Files.exists(path)) {
@@ -1971,19 +2076,24 @@ public class TranslationManager {
                 Map<String, String> loaded = GSON.fromJson(reader, CACHE_TYPE);
                 if (loaded != null) {
                     loaded.forEach((key, value) -> {
-                        if (key == null || value == null || isLikelyWrapFragment(key, true)) return;
+                        if (key == null || value == null || key.isBlank() || value.isBlank()) return;
                         String original = key.startsWith("lit:") ? key.substring(4) : key;
+                        boolean isLangKey = looksLikeLangKey(original);
+                        if (!isLangKey && isLikelyWrapFragment(original, false)) return;
+
                         String cleanVal = value;
-                        if (original.contains(LEGACY_SPAN_TAG_PREFIX) && cleanVal.contains(LEGACY_SPAN_TAG_PREFIX)) {
+                        if (original.contains(LEGACY_SPAN_TAG_PREFIX)) {
                             original = original.replace(LEGACY_SPAN_TAG_PREFIX, NEW_SPAN_TAG_PREFIX);
+                        }
+                        if (cleanVal.contains(LEGACY_SPAN_TAG_PREFIX)) {
                             cleanVal = cleanVal.replace(LEGACY_SPAN_TAG_PREFIX, NEW_SPAN_TAG_PREFIX);
                         }
-                        if (isModName(original) || hasCorruptedMarker(original, cleanVal)) return;
+                        if ((!isLangKey && isModName(original)) || hasCorruptedMarker(original, cleanVal)) return;
                         if (!DynamicNumberMasker.preservesAllTokens(original, cleanVal)
                                 || !PlaceholderGuard.preservesFormatSpecifiers(original, cleanVal)) {
                             return;
                         }
-                        if (!isMissingLangKey(original) && !PlaceholderGuard.preservesTechnicalUnits(original, cleanVal)) {
+                        if (!isLangKey && !PlaceholderGuard.preservesTechnicalUnits(original, cleanVal)) {
                             return;
                         }
                         String restored = PlaceholderGuard.decodeHtmlEntities(IconPreserver.restore(original, cleanVal));
@@ -2004,9 +2114,10 @@ public class TranslationManager {
                 if (loadedSources != null) {
                     loadedSources.forEach((key, tier) -> {
                         if (key == null || tier == null) return;
-                        String normKey = key.contains(LEGACY_SPAN_TAG_PREFIX)
-                                ? key.replace(LEGACY_SPAN_TAG_PREFIX, NEW_SPAN_TAG_PREFIX)
-                                : key;
+                        String normKey = key.startsWith("lit:") ? key.substring(4) : key;
+                        if (normKey.contains(LEGACY_SPAN_TAG_PREFIX)) {
+                            normKey = normKey.replace(LEGACY_SPAN_TAG_PREFIX, NEW_SPAN_TAG_PREFIX);
+                        }
                         if (CACHE.containsKey(normKey)) {
                             SOURCES.put(normKey, normalizeSourceTier(tier));
                         }
@@ -2041,8 +2152,24 @@ public class TranslationManager {
             }
         }
 
-        AnonymousTranslator.LOGGER.info("[{}] Loaded {} cached translations ({} manual overrides) for {}",
-                AnonymousTranslator.DISPLAY_NAME, CACHE.size(), OVERRIDES.size(), lang);
+        Path skipPath = skippedFile(lang);
+        if (Files.exists(skipPath)) {
+            try (Reader reader = Files.newBufferedReader(skipPath, StandardCharsets.UTF_8)) {
+                List<String> loadedSkipped = GSON.fromJson(reader, SKIPPED_TYPE);
+                if (loadedSkipped != null) {
+                    for (String k : loadedSkipped) {
+                        if (k != null && !k.isBlank() && !CACHE.containsKey(k) && !OVERRIDES.containsKey(k)) {
+                            FAILED.add(k);
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                AnonymousTranslator.LOGGER.warn("Failed to load skipped keys cache", e);
+            }
+        }
+
+        AnonymousTranslator.LOGGER.info("[{}] Loaded {} cached translations ({} overrides, {} skipped) for {}",
+                AnonymousTranslator.DISPLAY_NAME, CACHE.size(), OVERRIDES.size(), FAILED.size(), lang);
     }
 
     private static String normalizeSourceTier(String tier) {
@@ -2060,7 +2187,7 @@ public class TranslationManager {
 
     public static void saveDiskCache() {
         if ("en_us".equalsIgnoreCase(minecraftLang) || "en".equalsIgnoreCase(googleLang)) return;
-        if (!translationActive && UNSAVED.get() <= 0 && UNSAVED_OVERRIDES.get() <= 0) return;
+        if (UNSAVED.get() <= 0 && UNSAVED_OVERRIDES.get() <= 0 && UNSAVED_SKIPPED.get() <= 0) return;
         saveDiskCacheFor(minecraftLang);
     }
 
@@ -2072,18 +2199,22 @@ public class TranslationManager {
         if (targetLang == null || targetLang.isBlank() || "en_us".equalsIgnoreCase(targetLang)) return;
         String cleanLang = targetLang.toLowerCase(Locale.ROOT);
         synchronized (SAVE_LOCK) {
-            writeMapAtomic(cacheFile(cleanLang), new HashMap<>(CACHE));
-            writeMapAtomic(sourcesFile(cleanLang), new HashMap<>(SOURCES));
+            writeJsonAtomic(cacheFile(cleanLang), new HashMap<>(CACHE));
+            writeJsonAtomic(sourcesFile(cleanLang), new HashMap<>(SOURCES));
             if (UNSAVED_OVERRIDES.get() > 0 || Files.exists(overridesFile(cleanLang)) || !OVERRIDES.isEmpty()) {
-                writeMapAtomic(overridesFile(cleanLang), new HashMap<>(OVERRIDES));
+                writeJsonAtomic(overridesFile(cleanLang), new HashMap<>(OVERRIDES));
                 UNSAVED_OVERRIDES.set(0);
+            }
+            if (UNSAVED_SKIPPED.get() > 0 || Files.exists(skippedFile(cleanLang)) || !FAILED.isEmpty()) {
+                writeJsonAtomic(skippedFile(cleanLang), new ArrayList<>(FAILED));
+                UNSAVED_SKIPPED.set(0);
             }
             UNSAVED.set(0);
             lastAutoSaveMs = System.currentTimeMillis();
         }
     }
 
-    private static void writeMapAtomic(Path path, Map<String, String> snapshot) {
+    private static void writeJsonAtomic(Path path, Object snapshot) {
         Path tmp = path.resolveSibling(path.getFileName().toString() + ".tmp");
         try {
             Files.createDirectories(path.getParent());
@@ -2101,6 +2232,60 @@ public class TranslationManager {
                 Files.deleteIfExists(tmp);
             } catch (IOException ignored) {}
         }
+    }
+
+    public static void debugQueueSummary() {
+        Minecraft mc = Minecraft.getInstance();
+        int pri = PRIORITY_QUEUE_COUNT.get();
+        int norm = QUEUE_COUNT.get();
+        int pend = PENDING.size();
+        int skip = FAILED.size();
+
+        List<String> samples = new ArrayList<>();
+        for (Job job : PRIORITY_QUEUE) {
+            if (samples.size() >= 10) break;
+            samples.add(formatSampleJob("PRI", job));
+        }
+        for (Job job : QUEUE) {
+            if (samples.size() >= 15) break;
+            samples.add(formatSampleJob("NORM", job));
+        }
+
+        AnonymousTranslator.LOGGER.info(
+                "[{}] Queue Debug -> priority={}, normal={}, pending={}, skipped={}, cache={}",
+                AnonymousTranslator.DISPLAY_NAME, pri, norm, pend, skip, CACHE.size()
+        );
+        for (String line : samples) {
+            AnonymousTranslator.LOGGER.info("[{}]   {}", AnonymousTranslator.DISPLAY_NAME, line);
+        }
+
+        if (mc != null && mc.player != null) {
+            mc.player.sendSystemMessage(TextLayout.preservedLiteral(
+                    "§6[AnonymousTranslator] 🔍 Queue Debug: §ePriority=" + pri
+                            + " §7| §bNormal=" + norm
+                            + " §7| §fPending=" + pend
+                            + " §7| §8Skipped=" + skip
+                            + " §7| §aCache=" + CACHE.size()
+            ));
+            if (samples.isEmpty()) {
+                mc.player.sendSystemMessage(TextLayout.preservedLiteral("§7  (ไม่มีรายการค้างอยู่ในคิวขณะนี้)"));
+            } else {
+                for (String s : samples) {
+                    mc.player.sendSystemMessage(TextLayout.preservedLiteral("  §7• §f" + s));
+                }
+            }
+        }
+    }
+
+    private static String formatSampleJob(String kind, Job job) {
+        String key = job.key();
+        String txt = job.text().replace("\n", " ");
+        if (key.equals(txt)) {
+            return "[" + kind + " LIT] " + (txt.length() > 56 ? txt.substring(0, 56) + "..." : txt);
+        }
+        String shortKey = key.length() > 36 ? key.substring(0, 36) + "..." : key;
+        String shortTxt = txt.length() > 36 ? txt.substring(0, 36) + "..." : txt;
+        return "[" + kind + " KEY] " + shortKey + " => \"" + shortTxt + "\"";
     }
 
     public static void repairCacheWithFeedback() {
@@ -2121,11 +2306,16 @@ public class TranslationManager {
                     removedBad++;
                     continue;
                 }
+
+                String en = englishTranslations.get(key);
+                String specSource = (en != null && !en.isBlank()) ? en : key;
+                boolean isLangKey = looksLikeLangKey(key);
+
                 if (hasCorruptedMarker(key, val)
                         || isKeyExcluded(key)
                         || !DynamicNumberMasker.preservesAllTokens(key, val)
-                        || !PlaceholderGuard.preservesFormatSpecifiers(key, val)
-                        || isModName(key)) {
+                        || !PlaceholderGuard.preservesFormatSpecifiers(specSource, val)
+                        || (!isLangKey && isModName(key))) {
                     it.remove();
                     SOURCES.remove(key);
                     removedBad++;
@@ -2137,7 +2327,6 @@ public class TranslationManager {
                     continue;
                 }
 
-                String en = englishTranslations.get(key);
                 if (en != null && !en.isBlank()) {
                     String strippedEn = stripIconGlyphs(visibleText(LANG_PLACEHOLDERS.matcher(en).replaceAll(" ")));
                     if (!hasTranslatableLangWord(strippedEn)
@@ -2148,7 +2337,7 @@ public class TranslationManager {
                         removedBad++;
                         continue;
                     }
-                } else if (!isMissingLangKey(key) && !PlaceholderGuard.preservesTechnicalUnits(key, val)) {
+                } else if (!isLangKey && !PlaceholderGuard.preservesTechnicalUnits(key, val)) {
                     it.remove();
                     SOURCES.remove(key);
                     removedBad++;
@@ -2179,10 +2368,13 @@ public class TranslationManager {
             }
 
             OVERRIDES.forEach((k, v) -> {
-                if (k != null && v != null && !isKeyExcluded(k)
+                if (k == null || v == null) return;
+                String ovEn = englishTranslations.get(k);
+                String ovSpecSource = (ovEn != null && !ovEn.isBlank()) ? ovEn : k;
+                if (!isKeyExcluded(k)
                         && !hasCorruptedMarker(k, v)
                         && DynamicNumberMasker.preservesAllTokens(k, v)
-                        && PlaceholderGuard.preservesFormatSpecifiers(k, v)) {
+                        && PlaceholderGuard.preservesFormatSpecifiers(ovSpecSource, v)) {
                     CACHE.put(k, v);
                     SOURCES.put(k, SOURCE_MANUAL);
                 }
@@ -2194,6 +2386,7 @@ public class TranslationManager {
             FAILED.clear();
             FAIL_COUNTS.clear();
             RETRY_AFTER.clear();
+            UNSAVED_SKIPPED.incrementAndGet();
             clearL1Caches(true);
             ComponentTranslator.clearMultiSpanCache();
             TextLayout.clearWrapCache();
@@ -2238,7 +2431,7 @@ public class TranslationManager {
     private static void recordReverseMapping(String key, String translated) {
         if (key == null || translated == null || translated.isBlank()) return;
         String english = englishTranslations.get(key);
-        String source = (english != null && !english.isBlank()) ? english : (isMissingLangKey(key) ? null : key);
+        String source = (english != null && !english.isBlank()) ? english : (looksLikeLangKey(key) ? null : key);
         if (source == null || source.isBlank() || source.equalsIgnoreCase(translated)) return;
 
         if (key.contains("{{N") || key.contains("{{R") || translated.contains("{{N") || translated.contains("{{R")) {
@@ -2300,11 +2493,13 @@ public class TranslationManager {
             if (!includeManual && alreadyManual) continue;
             if (!val.contains(find)) continue;
 
+            String en = englishTranslations.get(key);
+            String specSource = (en != null && !en.isBlank()) ? en : key;
             String updated = val.replace(find, replace);
             if (updated.isBlank() || updated.equals(val)) continue;
             if (hasCorruptedMarker(key, updated)
                     || !DynamicNumberMasker.preservesAllTokens(key, updated)
-                    || !PlaceholderGuard.preservesFormatSpecifiers(key, updated)) {
+                    || !PlaceholderGuard.preservesFormatSpecifiers(specSource, updated)) {
                 continue;
             }
 
@@ -2455,7 +2650,9 @@ public class TranslationManager {
         }
         CACHE.put(key, val);
         SOURCES.put(key, normalizeSourceTier(sourceTier));
-        FAILED.remove(key);
+        if (FAILED.remove(key)) {
+            UNSAVED_SKIPPED.incrementAndGet();
+        }
         FAIL_COUNTS.remove(key);
         RETRY_AFTER.remove(key);
         clearL1Caches(false);
@@ -2468,7 +2665,9 @@ public class TranslationManager {
         OVERRIDES.put(key, val);
         CACHE.put(key, val);
         SOURCES.put(key, SOURCE_MANUAL);
-        FAILED.remove(key);
+        if (FAILED.remove(key)) {
+            UNSAVED_SKIPPED.incrementAndGet();
+        }
         FAIL_COUNTS.remove(key);
         RETRY_AFTER.remove(key);
         clearL1Caches(true);
@@ -2489,7 +2688,9 @@ public class TranslationManager {
 
     public static void removeCache(String key) {
         if (key == null) return;
-        FAILED.remove(key);
+        if (FAILED.remove(key)) {
+            UNSAVED_SKIPPED.incrementAndGet();
+        }
         FAIL_COUNTS.remove(key);
         RETRY_AFTER.remove(key);
         SOURCES.remove(key);
@@ -2537,6 +2738,7 @@ public class TranslationManager {
         REVERSE_CACHE.clear();
         REVERSE_TEMPLATE_CACHE.clear();
         clearQueuesAndTransientStates();
+        UNSAVED_SKIPPED.incrementAndGet();
         clearL1Caches(true);
 
         OVERRIDES.forEach((k, v) -> {

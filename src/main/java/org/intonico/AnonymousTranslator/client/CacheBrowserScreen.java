@@ -1,3 +1,5 @@
+// --- START OF FILE main/java/org/intonico/anonymoustranslator/client/CacheBrowserScreen.java ---
+
 package org.intonico.anonymoustranslator.client;
 
 import java.util.ArrayList;
@@ -65,7 +67,7 @@ public class CacheBrowserScreen extends Screen {
         List<TranslationManager.CacheBrowserEntry> snap = TranslationManager.snapshotBrowserEntries();
         snap.sort(Comparator
                 .comparingInt((TranslationManager.CacheBrowserEntry e) -> tierRank(e.sourceTier()))
-                .thenComparing(TranslationManager.CacheBrowserEntry::originalDisplay, String.CASE_INSENSITIVE_ORDER));
+                .thenComparing(e -> cleanDisplayText(e.originalDisplay()), String.CASE_INSENSITIVE_ORDER));
         this.allEntries = snap;
         applyFilter();
     }
@@ -77,7 +79,7 @@ public class CacheBrowserScreen extends Screen {
     }
 
     private int listTop() { return this.window.y() + 43; }
-    private int listBottom() { return this.window.y() + this.window.height() - 84; }
+    private int listBottom() { return this.window.y() + this.window.height() - 86; }
 
     @Override
     protected void init() {
@@ -206,7 +208,7 @@ public class CacheBrowserScreen extends Screen {
             int closeW = Math.min(82, innerW / 3);
             this.addRenderableWidget(
                     Button.builder(Component.literal("§c✖ ปิด"), b -> onClose())
-                            .bounds(innerX + innerW - closeW, panelTop + 52, closeW, 17).build()
+                            .bounds(innerX + innerW - closeW, panelTop + 51, closeW, 17).build()
             );
 
             updateReplacePreview();
@@ -272,9 +274,11 @@ public class CacheBrowserScreen extends Screen {
                 continue;
             }
             if (!q.isEmpty()) {
+                String cleanOrig = cleanDisplayText(entry.originalDisplay()).toLowerCase(Locale.ROOT);
+                String cleanTrans = cleanDisplayText(entry.translatedText()).toLowerCase(Locale.ROOT);
                 boolean match = entry.cacheKey().toLowerCase(Locale.ROOT).contains(q)
-                        || entry.originalDisplay().toLowerCase(Locale.ROOT).contains(q)
-                        || entry.translatedText().toLowerCase(Locale.ROOT).contains(q);
+                        || cleanOrig.contains(q)
+                        || cleanTrans.contains(q);
                 if (!match) continue;
             }
             next.add(entry);
@@ -304,6 +308,11 @@ public class CacheBrowserScreen extends Screen {
         this.editDraft = (sel != null) ? sel.translatedText() : "";
         if (this.editBox != null) {
             this.editBox.setValue(this.editDraft);
+        }
+        if (sel != null && (sel.cacheKey().contains("§x§4§1§5§4") || sel.cacheKey().contains("§x§7§C§A§F"))) {
+            this.statusText = "§7รายการ Multi-span: คงแท็กสี §x§4§1§5§4§0§... ไว้ หรือแก้แบบง่ายใน Alt+T";
+        } else {
+            this.statusText = "";
         }
         updateEditButtonsState();
     }
@@ -458,15 +467,18 @@ public class CacheBrowserScreen extends Screen {
                     this.selectedIndex = idx;
                     if (!replaceMode) {
                         refreshSelectionBox();
-                        this.statusText = "";
                     } else if (this.findBox != null && (this.findDraft == null || this.findDraft.isEmpty())) {
-                        this.findBox.setValue(filtered.get(idx).translatedText());
+                        this.findBox.setValue(cleanDisplayText(filtered.get(idx).translatedText()));
                     }
                     return true;
                 }
             }
         }
-        return super.mouseClicked(mouseX, mouseY, button);
+        boolean handled = super.mouseClicked(mouseX, mouseY, button);
+        if (!handled) {
+            this.setFocused(null);
+        }
+        return handled;
     }
 
     @Override
@@ -544,8 +556,8 @@ public class CacheBrowserScreen extends Screen {
 
                 String badge = formatBadge(item.sourceTier());
                 int badgeW = this.font.width(badge + " ");
-                String origFit = fitByWidth(this.font, item.originalDisplay(), Math.max(40, textMaxW - badgeW));
-                String transFit = fitByWidth(this.font, item.translatedText(), Math.max(40, textMaxW - 14));
+                String origFit = fitByWidth(this.font, cleanDisplayText(item.originalDisplay()), Math.max(40, textMaxW - badgeW));
+                String transFit = fitByWidth(this.font, cleanDisplayText(item.translatedText()), Math.max(40, textMaxW - 14));
 
                 graphics.drawString(this.font, badge + " §f" + origFit, innerX + 4, rowY + 2, 0xFFFFFF, false);
                 graphics.drawString(this.font, "§a→ §7" + transFit, innerX + 6, rowY + 11, 0xDDDDDD, false);
@@ -565,10 +577,10 @@ public class CacheBrowserScreen extends Screen {
             if (!replaceMode) {
                 TranslationManager.CacheBrowserEntry sel = selectedEntry();
                 if (sel != null) {
-                    String origStr = "§7ต้นฉบับ: §f" + fitByWidth(this.font, sel.originalDisplay(), innerW - 44);
+                    String origStr = "§7ต้นฉบับ: §f" + fitByWidth(this.font, cleanDisplayText(sel.originalDisplay()), innerW - 44);
                     String countSuffix = " §7(" + filtered.size() + "/" + allEntries.size() + ")";
                     int countW = this.font.width(countSuffix);
-                    String keyStr = "§8Key: " + fitByWidth(this.font, sel.cacheKey(), Math.max(40, innerW - countW - 32)) + countSuffix;
+                    String keyStr = "§8Key: " + fitByWidth(this.font, cleanDisplayText(sel.cacheKey()), Math.max(40, innerW - countW - 32)) + countSuffix;
                     graphics.drawString(this.font, origStr, innerX, panelTop, 0xFFFFFF, false);
                     graphics.drawString(this.font, keyStr, innerX, panelTop + 10, 0xAAAAAA, false);
                 } else {
@@ -584,7 +596,7 @@ public class CacheBrowserScreen extends Screen {
                 graphics.drawString(this.font, "§7แทนที่ด้วย:", innerX + halfW + 6, panelTop, 0xCCCCCC, false);
                 if (this.statusText != null && !this.statusText.isBlank()) {
                     int closeReserve = Math.min(82, innerW / 3) + 6;
-                    graphics.drawString(this.font, fitByWidth(this.font, this.statusText, Math.max(40, innerW - closeReserve)), innerX, panelTop + 56, 0xFFFFFF, false);
+                    graphics.drawString(this.font, fitByWidth(this.font, this.statusText, Math.max(40, innerW - closeReserve)), innerX, panelTop + 55, 0xFFFFFF, false);
                 }
             }
         } finally {
@@ -592,6 +604,10 @@ public class CacheBrowserScreen extends Screen {
         }
 
         super.render(graphics, mouseX, mouseY, delta);
+    }
+
+    private static String cleanDisplayText(String s) {
+        return (s == null) ? "" : ComponentTranslator.stripSpanTags(s);
     }
 
     private static String formatBadge(String tier) {

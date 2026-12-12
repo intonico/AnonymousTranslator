@@ -1,11 +1,15 @@
+// --- START OF FILE main/java/org/intonico/anonymoustranslator/client/TranslationStatusHud.java ---
+
 package org.intonico.anonymoustranslator.client;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.ChatScreen;
+import net.minecraft.client.gui.screens.inventory.EffectRenderingInventoryScreen;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.RenderGuiOverlayEvent;
@@ -126,7 +130,7 @@ public final class TranslationStatusHud {
             lines.add("§b⚡ " + label + ": §f" + bgCompleted + "/" + bgTotal + " §7(" + pct + "%)");
             if (bgRatePerSec >= 0.1 && bgCompleted < bgTotal) {
                 long etaSec = Math.round((bgTotal - bgCompleted) / bgRatePerSec);
-                lines.add(String.format("§7ความเร็ว: §a%.1f/วิ §7• เหลือ ~%s", bgRatePerSec, formatDuration(etaSec)));
+                lines.add(String.format(Locale.ROOT, "§7ความเร็ว: §a%.1f/วิ §7• เหลือ ~%s", bgRatePerSec, formatDuration(etaSec)));
             }
         }
 
@@ -140,14 +144,15 @@ public final class TranslationStatusHud {
             return;
         }
 
-        int visibleEffects = 0;
-        boolean hasNonBeneficial = false;
+        int beneficialCount = 0;
+        int nonBeneficialCount = 0;
         if (mc.player != null) {
             for (MobEffectInstance effect : mc.player.getActiveEffects()) {
                 if (effect.showIcon()) {
-                    visibleEffects++;
-                    if (!effect.getEffect().isBeneficial()) {
-                        hasNonBeneficial = true;
+                    if (effect.getEffect().isBeneficial()) {
+                        beneficialCount++;
+                    } else {
+                        nonBeneficialCount++;
                     }
                 }
             }
@@ -156,15 +161,14 @@ public final class TranslationStatusHud {
         int screenW = mc.getWindow().getGuiScaledWidth();
         int screenH = mc.getWindow().getGuiScaledHeight();
         UiLayoutManager.HudBoxLayout hudLayout = UiLayoutManager.getStatusHudLayout();
-        int extraTopRightY = 0;
-        if (cfg.hudAvoidEffects && "TOP_RIGHT".equals(hudLayout.anchor) && visibleEffects > 0 && hudLayout.offsetY < 32) {
-            extraTopRightY = hasNonBeneficial ? 50 : 24;
-        }
 
         int[] rawSize = measureBox(mc, lines, showBgProgress);
         UiLayoutManager.HudRect rect = UiLayoutManager.computeHudBounds(
-                hudLayout, screenW, screenH, rawSize[0], rawSize[1], extraTopRightY
+                hudLayout, screenW, screenH, rawSize[0], rawSize[1], 0
         );
+        if (cfg.hudAvoidEffects && (beneficialCount > 0 || nonBeneficialCount > 0)) {
+            rect = applyPotionAvoidance(mc, rect, screenW, screenH, beneficialCount, nonBeneficialCount);
+        }
 
         renderStatusBox(
                 event.getGuiGraphics(),
@@ -180,6 +184,87 @@ public final class TranslationStatusHud {
                 paused,
                 false
         );
+    }
+
+    public static UiLayoutManager.HudRect applyPotionAvoidance(
+            Minecraft mc,
+            UiLayoutManager.HudRect rect,
+            int screenW,
+            int screenH,
+            int beneficialCount,
+            int nonBeneficialCount
+    ) {
+        if (beneficialCount <= 0 && nonBeneficialCount <= 0) {
+            return rect;
+        }
+
+        if (mc != null && mc.screen instanceof EffectRenderingInventoryScreen<?> effScreen && effScreen.canSeeEffects()) {
+            int invEffectsX = effScreen.getGuiLeft() + effScreen.getXSize() + 2;
+            int availW = screenW - invEffectsX;
+            if (availW < 32) {
+                return rect;
+            }
+            int effW = (availW >= 120) ? 120 : 32;
+            int totalEffects = beneficialCount + nonBeneficialCount;
+            int step = (totalEffects > 5) ? (132 / Math.max(1, totalEffects - 1)) : 33;
+            int effTop = effScreen.getGuiTop();
+            int effBottom = effTop + (totalEffects - 1) * step + 32;
+            int effRight = Math.min(screenW, invEffectsX + effW);
+
+            if (!rectsOverlap(rect.x(), rect.y(), rect.width(), rect.height(),
+                    invEffectsX - 2, effTop - 2, effRight + 2, effBottom + 2)) {
+                return rect;
+            }
+
+            int aboveY = effTop - rect.height() - 4;
+            if (aboveY >= 2) {
+                return new UiLayoutManager.HudRect(rect.x(), aboveY, rect.width(), rect.height(), rect.scale(), rect.anchor());
+            }
+            int belowY = effBottom + 4;
+            if (belowY + rect.height() <= screenH - 2) {
+                return new UiLayoutManager.HudRect(rect.x(), belowY, rect.width(), rect.height(), rect.scale(), rect.anchor());
+            }
+            return rect;
+        }
+
+        int yBase = (mc != null && mc.isDemo()) ? 16 : 1;
+        int minAvoidY = rect.y();
+        boolean overlapsAny = false;
+
+        if (beneficialCount > 0) {
+            int row1Left = Math.max(0, screenW - beneficialCount * 25 - 2);
+            int row1Top = yBase;
+            int row1Bottom = yBase + 25;
+            if (rectsOverlap(rect.x(), rect.y(), rect.width(), rect.height(),
+                    row1Left, row1Top - 2, screenW, row1Bottom + 2)) {
+                overlapsAny = true;
+                minAvoidY = Math.max(minAvoidY, row1Bottom + 4);
+            }
+        }
+
+        if (nonBeneficialCount > 0) {
+            int row2Left = Math.max(0, screenW - nonBeneficialCount * 25 - 2);
+            int row2Top = yBase + 26;
+            int row2Bottom = yBase + 51;
+            int checkTop = Math.max(rect.y(), minAvoidY);
+            if (rectsOverlap(rect.x(), checkTop, rect.width(), rect.height(),
+                    row2Left, row2Top - 2, screenW, row2Bottom + 2)) {
+                overlapsAny = true;
+                minAvoidY = Math.max(minAvoidY, row2Bottom + 4);
+            }
+        }
+
+        if (!overlapsAny || minAvoidY == rect.y()) {
+            return rect;
+        }
+
+        int maxY = Math.max(2, screenH - rect.height() - 2);
+        int clampedY = Math.min(maxY, minAvoidY);
+        return new UiLayoutManager.HudRect(rect.x(), clampedY, rect.width(), rect.height(), rect.scale(), rect.anchor());
+    }
+
+    private static boolean rectsOverlap(int ax, int ay, int aw, int ah, int bx1, int by1, int bx2, int by2) {
+        return ax < bx2 && (ax + aw) > bx1 && ay < by2 && (ay + ah) > by1;
     }
 
     public static int[] measureBox(Minecraft mc, List<String> lines, boolean showBgProgress) {

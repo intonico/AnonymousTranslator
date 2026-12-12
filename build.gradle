@@ -13,7 +13,6 @@ base {
     archivesName = mod_id
 }
 
-// Mojang ships Java 17 to end users in 1.18+, so your mod should target Java 17.
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
 
 println "Java: ${System.getProperty 'java.version'}, JVM: ${System.getProperty 'java.vm.version'} (${System.getProperty 'java.vendor'}), Arch: ${System.getProperty 'os.arch'}"
@@ -56,8 +55,8 @@ minecraft {
 
 mixin {
     add sourceSets.main, "anonymoustranslator.refmap.json"
-    config "anonymoustranslator.client.mixins"
-    config "anonymoustranslator.compat.mixins"
+    config "anonymoustranslator.client.mixins.json"
+    config "anonymoustranslator.compat.mixins.json"
 }
 
 sourceSets.main.resources { srcDir 'src/generated/resources' }
@@ -85,18 +84,17 @@ tasks.named('processResources', ProcessResources).configure {
     }
 }
 
-// 👇 แก้ไขจุดนี้: ใส่ MixinConfigs ลงใน Manifest ของ JAR ให้ Forge 1.20.1 รู้จัก Mixin ทั้งหมด
 tasks.named('jar', Jar).configure {
     manifest {
         attributes([
                 'Specification-Title'     : mod_id,
                 'Specification-Vendor'    : mod_authors,
                 'Specification-Version'   : '1',
-                'Implementation-Title'    : project.name,
+                'Implementation-Title'    : mod_name,
                 'Implementation-Version'  : project.jar.archiveVersion,
                 'Implementation-Vendor'   : mod_authors,
                 'Implementation-Timestamp': new Date().format("yyyy-MM-dd'T'HH:mm:ssZ"),
-                'MixinConfigs'            : 'anonymoustranslator.client.mixins,anonymoustranslator.compat.mixins'
+                'MixinConfigs'            : 'anonymoustranslator.client.mixins.json,anonymoustranslator.compat.mixins.json'
         ])
     }
 

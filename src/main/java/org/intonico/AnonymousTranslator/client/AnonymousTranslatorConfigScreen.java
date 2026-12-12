@@ -1,3 +1,5 @@
+// --- START OF FILE main/java/org/intonico/anonymoustranslator/client/AnonymousTranslatorConfigScreen.java ---
+
 package org.intonico.anonymoustranslator.client;
 
 import java.util.ArrayList;
@@ -179,7 +181,7 @@ public class AnonymousTranslatorConfigScreen extends Screen {
     }
 
     private int scrollAreaTop() { return this.window.y() + 40; }
-    private int scrollAreaBottom() { return this.window.y() + this.window.height() - 36; }
+    private int scrollAreaBottom() { return this.window.y() + this.window.height() - 39; }
 
     @Override
     protected void init() {
@@ -225,7 +227,7 @@ public class AnonymousTranslatorConfigScreen extends Screen {
         }
         applyScrollToWidgets();
 
-        int footerY = winY + winH - 23;
+        int footerY = winY + winH - 25;
         int btnGap = 4;
         int saveW = Math.round((innerW - btnGap * 3) * 0.34f);
         int hudW = Math.round((innerW - btnGap * 3) * 0.22f);
@@ -298,9 +300,11 @@ public class AnonymousTranslatorConfigScreen extends Screen {
         if (mouseY < viewTop || mouseY >= viewBottom) {
             for (AbstractWidget w : fixedWidgets) {
                 if (w.mouseClicked(mouseX, mouseY, button)) {
-                    this.setFocused(w);
-                    if (button == 0) {
-                        this.setDragging(true);
+                    if (this.minecraft != null && this.minecraft.screen == this && this.children().contains(w)) {
+                        this.setFocused(w);
+                        if (button == 0) {
+                            this.setDragging(true);
+                        }
                     }
                     return true;
                 }
@@ -308,7 +312,11 @@ public class AnonymousTranslatorConfigScreen extends Screen {
             this.setFocused(null);
             return false;
         }
-        return super.mouseClicked(mouseX, mouseY, button);
+        boolean handled = super.mouseClicked(mouseX, mouseY, button);
+        if (!handled) {
+            this.setFocused(null);
+        }
+        return handled;
     }
 
     @Override
@@ -654,7 +662,7 @@ public class AnonymousTranslatorConfigScreen extends Screen {
     private void openHudEditor() {
         syncFieldsFromBoxes();
         if (this.minecraft != null) {
-            this.minecraft.setScreen(new HudLayoutEditorScreen(this));
+            this.minecraft.setScreen(new HudLayoutEditorScreen(this, this.hudAvoidEffects, savedAvoid -> this.hudAvoidEffects = savedAvoid));
         }
     }
 
@@ -1151,7 +1159,7 @@ public class AnonymousTranslatorConfigScreen extends Screen {
 
             if (this.statusBanner != null && !this.statusBanner.isBlank()) {
                 String fitted = this.font.plainSubstrByWidth(this.statusBanner, Math.max(40, winW - 16));
-                graphics.drawCenteredString(this.font, fitted, winX + winW / 2, winY + winH - 34, 0xFFFFFF);
+                graphics.drawCenteredString(this.font, fitted, winX + winW / 2, winY + winH - 36, 0xFFFFFF);
             }
         } finally {
             TranslationManager.popSkipLiterals();

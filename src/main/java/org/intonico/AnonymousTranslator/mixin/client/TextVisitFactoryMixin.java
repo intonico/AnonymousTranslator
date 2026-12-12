@@ -1,9 +1,12 @@
+// --- START OF FILE main/java/org/intonico/anonymoustranslator/mixin/client/TextVisitFactoryMixin.java ---
+
 package org.intonico.anonymoustranslator.mixin.client;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.util.StringDecomposer;
 import org.intonico.anonymoustranslator.AnonymousTranslatorConfig;
+import org.intonico.anonymoustranslator.ModFilterManager;
 import org.intonico.anonymoustranslator.TranslationManager;
 import org.intonico.anonymoustranslator.client.BilingualSearchManager;
 import org.spongepowered.asm.mixin.Mixin;
@@ -46,10 +49,18 @@ public class TextVisitFactoryMixin {
         if (BilingualSearchManager.isIndexing() && !AnonymousTranslatorConfig.get().translateWhileIndexing) {
             return text;
         }
-        if (mc.screen != null && mc.screen.getFocused() instanceof EditBox box && box.canConsumeInput()) {
-            String value = box.getValue();
-            if (value != null && !value.isEmpty() && value.contains(text)) {
-                return text;
+        if (mc.screen != null) {
+            Object focused = mc.screen.getFocused();
+            if (focused instanceof EditBox box && box.canConsumeInput()) {
+                String value = box.getValue();
+                if (value != null && !value.isEmpty() && value.contains(text)) {
+                    return text;
+                }
+            } else if (focused != null) {
+                String customValue = ModFilterManager.extractFocusedTextInputValue(focused);
+                if (customValue != null && !customValue.isEmpty() && customValue.contains(text)) {
+                    return text;
+                }
             }
         }
         return TranslationManager.enqueueLiteralUnchanged(text);

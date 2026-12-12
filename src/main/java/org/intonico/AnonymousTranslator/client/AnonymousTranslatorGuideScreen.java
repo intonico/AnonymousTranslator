@@ -1,3 +1,5 @@
+// --- START OF FILE main/java/org/intonico/anonymoustranslator/client/AnonymousTranslatorGuideScreen.java ---
+
 package org.intonico.anonymoustranslator.client;
 
 import java.util.ArrayList;
@@ -257,7 +259,7 @@ public class AnonymousTranslatorGuideScreen extends Screen {
             this.addRenderableWidget(btn);
         }
 
-        int footerY = winY + winH - 23;
+        int footerY = winY + winH - 25;
         int fGap = 6;
         int navW = Math.min(92, (innerW - fGap * 2) / 3);
         int closeW = innerW - navW * 2 - fGap * 2;
@@ -334,28 +336,28 @@ public class AnonymousTranslatorGuideScreen extends Screen {
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         if (this.maxScroll > 0) {
-            if (keyCode == 264) { // DOWN
+            if (keyCode == 264) {
                 this.scrollOffset = Math.min(this.maxScroll, this.scrollOffset + 16);
                 return true;
             }
-            if (keyCode == 265) { // UP
+            if (keyCode == 265) {
                 this.scrollOffset = Math.max(0, this.scrollOffset - 16);
                 return true;
             }
-            if (keyCode == 267) { // PAGE_DOWN
+            if (keyCode == 267) {
                 this.scrollOffset = Math.min(this.maxScroll, this.scrollOffset + 64);
                 return true;
             }
-            if (keyCode == 266) { // PAGE_UP
+            if (keyCode == 266) {
                 this.scrollOffset = Math.max(0, this.scrollOffset - 64);
                 return true;
             }
         }
-        if (keyCode == 263 && this.page > 0) { // LEFT
+        if (keyCode == 263 && this.page > 0) {
             switchPage(this.page - 1);
             return true;
         }
-        if (keyCode == 262 && this.page < PAGES.length - 1) { // RIGHT
+        if (keyCode == 262 && this.page < PAGES.length - 1) {
             switchPage(this.page + 1);
             return true;
         }
@@ -380,7 +382,7 @@ public class AnonymousTranslatorGuideScreen extends Screen {
         int boxX = winX + 8;
         int boxY = winY + 56;
         int boxW = Math.max(120, winW - 16);
-        int boxH = Math.max(44, winH - 83);
+        int boxH = Math.max(44, winH - 85);
 
         graphics.fill(boxX, boxY, boxX + boxW, boxY + boxH, 0x9910141E);
         graphics.renderOutline(boxX, boxY, boxW, boxH, 0xAA38BDF8);

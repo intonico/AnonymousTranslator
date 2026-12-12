@@ -1,10 +1,16 @@
+// --- START OF FILE main/java/org/intonico/anonymoustranslator/client/BilingualSearchManager.java ---
+
 package org.intonico.anonymoustranslator.client;
 
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Deque;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -18,9 +24,11 @@ import net.minecraft.client.searchtree.RefreshableSearchTree;
 import net.minecraft.client.searchtree.SearchRegistry;
 import net.minecraft.client.searchtree.SearchTree;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.contents.LiteralContents;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.world.item.ItemStack;
+import net.minecraftforge.fluids.FluidStack;
 import org.intonico.anonymoustranslator.AnonymousTranslator;
 import org.intonico.anonymoustranslator.AnonymousTranslatorConfig;
 import org.intonico.anonymoustranslator.TranslationManager;
@@ -28,6 +36,11 @@ import org.intonico.anonymoustranslator.TranslationManager;
 public final class BilingualSearchManager {
     private static final ThreadLocal<Integer> INDEXING_DEPTH = ThreadLocal.withInitial(() -> 0);
     private static final Pattern MC_FORMAT_TOKEN = Pattern.compile("%(?:(\\d+)\\$)?([A-Za-z%]|$)");
+
+    private record JeiStringFrame(Object searchable, Object element) {}
+
+    private static final ThreadLocal<Deque<JeiStringFrame>> JEI_STRING_FRAMES =
+            ThreadLocal.withInitial(ArrayDeque::new);
 
     private static volatile WeakReference<Object> jeiFilterRef = new WeakReference<>(null);
     private static final AtomicInteger PENDING_NEW_TRANSLATIONS = new AtomicInteger(0);
@@ -42,9 +55,18 @@ public final class BilingualSearchManager {
 
     private record SearchableAccessor(Field prefixInfoField, Method getPrefixMethod) {}
     private record ElementAccessor(Method getNameMethod, Method getTypedIngredientMethod, Method getIngredientMethod) {}
+    private record IngredientAccessor(
+            Method getDisplayNameMethod,
+            Method getNameMethod,
+            Method getTextComponentMethod,
+            Method getTranslationKeyMethod,
+            Method getItemStackMethod,
+            Method getFluidMethod
+    ) {}
 
     private static final Map<Class<?>, SearchableAccessor> SEARCHABLE_ACCESSORS = new ConcurrentHashMap<>();
     private static final Map<Class<?>, ElementAccessor> ELEMENT_ACCESSORS = new ConcurrentHashMap<>();
+    private static final Map<Class<?>, IngredientAccessor> INGREDIENT_ACCESSORS = new ConcurrentHashMap<>();
     private static volatile Method cachedGetIngredientMethod;
     private static volatile Method cachedReiGetValueMethod;
 
@@ -65,10 +87,52 @@ public final class BilingualSearchManager {
 
     public static void resetIndexing() {
         INDEXING_DEPTH.remove();
+        JEI_STRING_FRAMES.remove();
     }
 
     public static boolean isIndexing() {
         return INDEXING_DEPTH.get() > 0;
+    }
+
+    public static void beginJeiGetStrings(Object searchable, Object element) {
+        Deque<JeiStringFrame> stack = JEI_STRING_FRAMES.get();
+        if (stack.size() >= 16) {
+            stack.clear();
+        }
+        stack.push(new JeiStringFrame(searchable, element));
+        pushIndexing();
+    }
+
+    public static Collection<String> endJeiGetStrings(Collection<String> original) {
+        Deque<JeiStringFrame> stack = JEI_STRING_FRAMES.get();
+        JeiStringFrame frame = stack.isEmpty() ? null : stack.pop();
+        if (stack.isEmpty()) {
+            JEI_STRING_FRAMES.remove();
+        }
+        try {
+            if (frame == null) {
+                return original;
+            }
+            AnonymousTranslatorConfig cfg = AnonymousTranslatorConfig.get();
+            if (!cfg.enabled || !cfg.bilingualSearch) {
+                return original;
+            }
+            Collection<String> augmented = augmentJeiStrings(frame.searchable(), frame.element(), original);
+            return (augmented != null) ? augmented : original;
+        } finally {
+            popIndexing();
+        }
+    }
+
+    public static void cancelJeiGetStrings() {
+        Deque<JeiStringFrame> stack = JEI_STRING_FRAMES.get();
+        if (!stack.isEmpty()) {
+            stack.pop();
+        }
+        if (stack.isEmpty()) {
+            JEI_STRING_FRAMES.remove();
+        }
+        popIndexing();
     }
 
     public static void registerJeiFilter(Object filter) {
@@ -265,6 +329,99 @@ public final class BilingualSearchManager {
         });
     }
 
+    public static Component augmentEmiName(Object emiStack, Component original) {
+        if (emiStack == null || original == null) {
+            return original;
+        }
+        Set<String> extra = new LinkedHashSet<>();
+        TranslationManager.pushSkipLiterals();
+        String origStr;
+        try {
+            origStr = original.getString();
+            String enFromComp = resolveEnglishComponent(original);
+            if (enFromComp != null && !enFromComp.isBlank()) {
+                extra.add(enFromComp);
+            }
+        } finally {
+            TranslationManager.popSkipLiterals();
+        }
+        collectBilingualFromObject(emiStack, origStr, extra);
+
+        if (extra.isEmpty()) {
+            return original;
+        }
+        String origLower = origStr.toLowerCase(Locale.ROOT);
+        MutableComponent combined = null;
+        for (String term : extra) {
+            if (term != null && !term.isBlank() && !origLower.contains(term.toLowerCase(Locale.ROOT))) {
+                if (combined == null) {
+                    combined = original.copy();
+                }
+                combined.append(" ").append(term);
+            }
+        }
+        return (combined != null) ? combined : original;
+    }
+
+    public static List<Component> augmentEmiTooltip(Object emiStack, List<Component> original) {
+        if (emiStack == null || original == null) {
+            return original;
+        }
+        Set<String> extra = new LinkedHashSet<>();
+        String firstPlain = "";
+        TranslationManager.pushSkipLiterals();
+        try {
+            if (!original.isEmpty() && original.get(0) != null) {
+                firstPlain = original.get(0).getString();
+                String enComp = resolveEnglishComponent(original.get(0));
+                if (enComp != null && !enComp.isBlank()) {
+                    extra.add(enComp);
+                }
+            }
+        } finally {
+            TranslationManager.popSkipLiterals();
+        }
+        collectBilingualFromObject(emiStack, firstPlain, extra);
+
+        if (extra.isEmpty()) {
+            return original;
+        }
+
+        StringBuilder existingJoined = new StringBuilder();
+        TranslationManager.pushSkipLiterals();
+        try {
+            for (Component c : original) {
+                if (c != null) {
+                    existingJoined.append(c.getString().toLowerCase(Locale.ROOT)).append('\n');
+                }
+            }
+        } finally {
+            TranslationManager.popSkipLiterals();
+        }
+        String existingLower = existingJoined.toString();
+
+        List<Component> out = null;
+        for (String term : extra) {
+            if (term != null && !term.isBlank() && !existingLower.contains(term.toLowerCase(Locale.ROOT))) {
+                if (out == null) {
+                    out = new ArrayList<>(original.size() + extra.size());
+                    out.addAll(original);
+                }
+                out.add(TextLayout.preservedLiteral(term));
+            }
+        }
+        return (out != null) ? out : original;
+    }
+
+    public static Set<String> extractBilingualKeywords(Object obj, String fallbackDisplay) {
+        Set<String> keywords = new LinkedHashSet<>();
+        if (fallbackDisplay != null && !fallbackDisplay.isBlank()) {
+            keywords.add(fallbackDisplay);
+        }
+        collectBilingualFromObject(obj, fallbackDisplay, keywords);
+        return keywords;
+    }
+
     public static String augmentReiText(Object entryStack, String original) {
         if (entryStack == null || original == null) {
             return original;
@@ -295,20 +452,140 @@ public final class BilingualSearchManager {
                         extra.append('\n').append(thLower);
                     }
                 }
-            } else if (!original.isBlank()) {
-                String th = TranslationManager.cachedLiteralOrOriginal(original);
-                if (th != null && !th.isBlank() && !origLower.contains(th.toLowerCase(Locale.ROOT))) {
-                    extra.append('\n').append(th.toLowerCase(Locale.ROOT));
-                }
-                String en = TranslationManager.lookupEnglishForTranslated(original);
-                if (en != null && !en.isBlank() && !origLower.contains(en.toLowerCase(Locale.ROOT))) {
-                    extra.append('\n').append(en.toLowerCase(Locale.ROOT));
+            } else if (value != null) {
+                Set<String> found = new LinkedHashSet<>();
+                collectBilingualFromObject(value, original, found);
+                for (String term : found) {
+                    if (term != null && !term.isBlank()) {
+                        String lower = term.toLowerCase(Locale.ROOT);
+                        if (!origLower.contains(lower)) {
+                            extra.append('\n').append(lower);
+                        }
+                    }
                 }
             }
             return extra.toString();
         } catch (Exception ignored) {
             return original;
         }
+    }
+
+    private static void collectBilingualFromObject(Object obj, String fallbackText, Set<String> out) {
+        if (obj == null) return;
+
+        if (obj instanceof ItemStack stack) {
+            if (!stack.isEmpty()) {
+                String en = resolveEnglishItemName(stack, fallbackText);
+                if (en != null && !en.isBlank()) out.add(en);
+                String th = resolveThaiItemName(stack, fallbackText);
+                if (th != null && !th.isBlank()) out.add(th);
+            }
+            return;
+        }
+
+        if (obj instanceof FluidStack fluid) {
+            if (!fluid.isEmpty()) {
+                TranslationManager.pushSkipLiterals();
+                try {
+                    Component disp = fluid.getDisplayName();
+                    if (disp != null) {
+                        String enComp = resolveEnglishComponent(disp);
+                        if (enComp != null && !enComp.isBlank()) out.add(enComp);
+                        String plain = disp.getString();
+                        if (!plain.isBlank()) {
+                            out.add(plain);
+                            addLiteralBilingual(plain, out);
+                        }
+                    }
+                } finally {
+                    TranslationManager.popSkipLiterals();
+                }
+                String transKey = fluid.getTranslationKey();
+                addKeyBilingual(transKey, out);
+            }
+            return;
+        }
+
+        IngredientAccessor acc = getIngredientAccessor(obj);
+        if (acc.getItemStackMethod() != null) {
+            try {
+                Object innerStack = acc.getItemStackMethod().invoke(obj);
+                if (innerStack instanceof ItemStack stack && !stack.isEmpty()) {
+                    collectBilingualFromObject(stack, fallbackText, out);
+                    return;
+                }
+            } catch (Exception ignored) {}
+        }
+
+        if (acc.getTranslationKeyMethod() != null) {
+            try {
+                Object keyObj = acc.getTranslationKeyMethod().invoke(obj);
+                if (keyObj instanceof String key && !key.isBlank()) {
+                    addKeyBilingual(key, out);
+                }
+            } catch (Exception ignored) {}
+        }
+
+        if (acc.getFluidMethod() != null) {
+            try {
+                Object fluidObj = acc.getFluidMethod().invoke(obj);
+                if (fluidObj != null) {
+                    Method getType = fluidObj.getClass().getMethod("getFluidType");
+                    Object fluidType = getType.invoke(fluidObj);
+                    if (fluidType != null) {
+                        Method getDescId = fluidType.getClass().getMethod("getDescriptionId");
+                        Object descId = getDescId.invoke(fluidType);
+                        if (descId instanceof String key) {
+                            addKeyBilingual(key, out);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+
+        for (Method m : new Method[]{acc.getDisplayNameMethod(), acc.getNameMethod(), acc.getTextComponentMethod()}) {
+            if (m == null) continue;
+            try {
+                Object res = m.invoke(obj);
+                if (res instanceof Component comp) {
+                    TranslationManager.pushSkipLiterals();
+                    try {
+                        String enComp = resolveEnglishComponent(comp);
+                        if (enComp != null && !enComp.isBlank()) out.add(enComp);
+                        String plain = comp.getString();
+                        if (!plain.isBlank()) {
+                            out.add(plain);
+                            addLiteralBilingual(plain, out);
+                        }
+                    } finally {
+                        TranslationManager.popSkipLiterals();
+                    }
+                } else if (res instanceof String str && !str.isBlank()) {
+                    out.add(str);
+                    addLiteralBilingual(str, out);
+                }
+            } catch (Exception ignored) {}
+        }
+
+        if (fallbackText != null && !fallbackText.isBlank()) {
+            addLiteralBilingual(fallbackText, out);
+        }
+    }
+
+    private static void addKeyBilingual(String key, Set<String> out) {
+        if (key == null || key.isBlank()) return;
+        String en = TranslationManager.getEnglishTranslation(key);
+        if (en != null && !en.isBlank()) out.add(en);
+        String cached = TranslationManager.getCachedValue(key);
+        if (cached != null && !cached.isBlank()) out.add(cached);
+    }
+
+    private static void addLiteralBilingual(String text, Set<String> out) {
+        if (text == null || text.isBlank()) return;
+        String th = TranslationManager.cachedLiteralOrOriginal(text);
+        if (th != null && !th.isBlank()) out.add(th);
+        String en = TranslationManager.lookupEnglishForTranslated(text);
+        if (en != null && !en.isBlank()) out.add(en);
     }
 
     public static String resolveEnglishItemName(ItemStack stack, String fallbackTitle) {
@@ -493,14 +770,13 @@ public final class BilingualSearchManager {
             if (eAcc.getTypedIngredientMethod() != null && eAcc.getIngredientMethod() != null) {
                 Object typed = eAcc.getTypedIngredientMethod().invoke(elementInfo);
                 Object ingredient = (typed != null) ? eAcc.getIngredientMethod().invoke(typed) : null;
-                if (ingredient instanceof ItemStack stack) {
-                    String en = resolveEnglishItemName(stack, null);
-                    if (en != null && !en.isBlank()) {
-                        augmented.add(en.toLowerCase(Locale.ROOT));
-                    }
-                    String th = resolveThaiItemName(stack, en);
-                    if (th != null && !th.isBlank()) {
-                        augmented.add(th.toLowerCase(Locale.ROOT));
+                if (ingredient != null) {
+                    Set<String> ingTerms = new LinkedHashSet<>();
+                    collectBilingualFromObject(ingredient, null, ingTerms);
+                    for (String term : ingTerms) {
+                        if (term != null && !term.isBlank()) {
+                            augmented.add(term.toLowerCase(Locale.ROOT));
+                        }
                     }
                 }
             }
@@ -537,6 +813,27 @@ public final class BilingualSearchManager {
         }
     }
 
+    private static IngredientAccessor getIngredientAccessor(Object obj) {
+        return INGREDIENT_ACCESSORS.computeIfAbsent(obj.getClass(), cls -> new IngredientAccessor(
+                findNoArgMethod(cls, "getDisplayName"),
+                findNoArgMethod(cls, "getName"),
+                findNoArgMethod(cls, "getTextComponent"),
+                findNoArgMethod(cls, "getTranslationKey"),
+                findNoArgMethod(cls, "getItemStack"),
+                findNoArgMethod(cls, "getFluid")
+        ));
+    }
+
+    private static Method findNoArgMethod(Class<?> cls, String name) {
+        try {
+            Method m = cls.getMethod(name);
+            m.setAccessible(true);
+            return m;
+        } catch (NoSuchMethodException ignored) {
+            return null;
+        }
+    }
+
     private static SearchableAccessor getSearchableAccessor(Object searchable) {
         return SEARCHABLE_ACCESSORS.computeIfAbsent(searchable.getClass(), cls -> {
             Field prefixField = null;
@@ -566,17 +863,9 @@ public final class BilingualSearchManager {
 
     private static ElementAccessor getElementAccessor(Object elementInfo) {
         return ELEMENT_ACCESSORS.computeIfAbsent(elementInfo.getClass(), cls -> {
-            Method getName = null;
-            Method getTyped = null;
+            Method getName = findNoArgMethod(cls, "getName");
+            Method getTyped = findNoArgMethod(cls, "getTypedIngredient");
             Method getIng = cachedGetIngredientMethod;
-            try {
-                getName = cls.getMethod("getName");
-                getName.setAccessible(true);
-            } catch (NoSuchMethodException ignored) {}
-            try {
-                getTyped = cls.getMethod("getTypedIngredient");
-                getTyped.setAccessible(true);
-            } catch (NoSuchMethodException ignored) {}
 
             if (getIng == null) {
                 try {

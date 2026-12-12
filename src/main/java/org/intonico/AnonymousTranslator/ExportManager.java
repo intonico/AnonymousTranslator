@@ -1,3 +1,5 @@
+// --- START OF FILE main/java/org/intonico/anonymoustranslator/ExportManager.java ---
+
 package org.intonico.anonymoustranslator;
 
 import com.google.gson.Gson;
@@ -66,7 +68,7 @@ public final class ExportManager {
         }
 
         Map<ResourceLocation, Resource> enLangResources = client.getResourceManager()
-                .listResources("lang", loc -> loc.getPath().endsWith("en_us.json"));
+                .listResources("lang", loc -> loc.getPath().endsWith("/en_us.json") || loc.getPath().equals("lang/en_us.json"));
         Map<ResourceLocation, Resource> allLangResources = client.getResourceManager()
                 .listResources("lang", loc -> loc.getPath().endsWith(".json"));
 
@@ -167,7 +169,7 @@ public final class ExportManager {
         }
 
         Map<ResourceLocation, Resource> enLangResources = client.getResourceManager()
-                .listResources("lang", loc -> loc.getPath().endsWith("en_us.json"));
+                .listResources("lang", loc -> loc.getPath().endsWith("/en_us.json") || loc.getPath().equals("lang/en_us.json"));
         Map<ResourceLocation, Resource> allLangResources = client.getResourceManager()
                 .listResources("lang", loc -> loc.getPath().endsWith(".json"));
         Set<String> knownNamespaces = collectKnownNamespaces();
@@ -574,10 +576,13 @@ public final class ExportManager {
                         if (!(trimmed.startsWith("{") && trimmed.endsWith("}"))) {
                             String trans = lookupQuestTranslation(str, cacheSnapshot);
                             if (trans != null && !trans.equals(str)) {
-                                out.append(src, lastCopied, tokenStart);
-                                out.append(quote).append(escapeSnbtString(trans, quote)).append(quote);
-                                lastCopied = tokenEnd;
-                                translated++;
+                                String preserved = PlaceholderGuard.preserveEdgeSpaces(str, trans);
+                                if (!preserved.equals(str)) {
+                                    out.append(src, lastCopied, tokenStart);
+                                    out.append(quote).append(escapeSnbtString(preserved, quote)).append(quote);
+                                    lastCopied = tokenEnd;
+                                    translated++;
+                                }
                             } else if (TranslationManager.isTranslatableLiteralText(trimmed)) {
                                 untranslated++;
                             }

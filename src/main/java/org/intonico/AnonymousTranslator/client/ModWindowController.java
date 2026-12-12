@@ -1,3 +1,5 @@
+// --- START OF FILE main/java/org/intonico/anonymoustranslator/client/ModWindowController.java ---
+
 package org.intonico.anonymoustranslator.client;
 
 import net.minecraft.client.gui.Font;
@@ -10,8 +12,8 @@ public final class ModWindowController {
 
     private static final int CHROME_BTN_W = 13;
     private static final int CHROME_BTN_H = 12;
-    private static final int EDGE_GRAB = 5;
-    private static final int CORNER_GRAB = 11;
+    private static final int EDGE_GRAB = 4;
+    private static final int CORNER_GRAB = 7;
 
     private static final int RESIZE_NONE = 0;
     private static final int RESIZE_RIGHT = 1;
@@ -109,7 +111,7 @@ public final class ModWindowController {
             int gripColor = (gripHover != RESIZE_NONE || this.resizeMode != RESIZE_NONE) ? 0xFF38BDF8 : 0x8894A3B8;
             int rx = this.x + this.width - 2;
             int by = this.y + this.height - 2;
-            graphics.fill(rx - 8, by - 1, rx, by, gripColor);
+            graphics.fill(rx - 7, by - 1, rx, by, gripColor);
             graphics.fill(rx - 5, by - 4, rx, by - 3, gripColor);
             graphics.fill(rx - 2, by - 7, rx, by - 6, gripColor);
 

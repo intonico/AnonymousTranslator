@@ -1,6 +1,10 @@
+// --- START OF FILE main/java/org/intonico/anonymoustranslator/client/HudLayoutEditorScreen.java ---
+
 package org.intonico.anonymoustranslator.client;
 
 import java.util.List;
+import java.util.Locale;
+import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
@@ -25,6 +29,7 @@ public class HudLayoutEditorScreen extends Screen {
     private static final String SAMPLE_INSPECTOR = "§6🔍 Inspector §7| จอ: §fInventoryScreen §8(/at ignore screen InventoryScreen)";
 
     private final Screen parent;
+    private final Consumer<Boolean> onSavedAvoidEffects;
     private UiLayoutManager.HudBoxLayout statusDraft;
     private UiLayoutManager.HudBoxLayout inspectorDraft;
     private boolean avoidEffectsDraft;
@@ -44,11 +49,16 @@ public class HudLayoutEditorScreen extends Screen {
     private Button gridBtn;
 
     public HudLayoutEditorScreen(Screen parent) {
+        this(parent, AnonymousTranslatorConfig.get().hudAvoidEffects, null);
+    }
+
+    public HudLayoutEditorScreen(Screen parent, boolean initialAvoidEffects, Consumer<Boolean> onSavedAvoidEffects) {
         super(Component.literal("AnonymousTranslator HUD Layout Editor"));
         this.parent = parent;
         this.statusDraft = UiLayoutManager.getStatusHudLayout();
         this.inspectorDraft = UiLayoutManager.getInspectorHudLayout();
-        this.avoidEffectsDraft = AnonymousTranslatorConfig.get().hudAvoidEffects;
+        this.avoidEffectsDraft = initialAvoidEffects;
+        this.onSavedAvoidEffects = onSavedAvoidEffects;
     }
 
     @Override
@@ -165,6 +175,9 @@ public class HudLayoutEditorScreen extends Screen {
         AnonymousTranslatorConfig.get().hudAvoidEffects = this.avoidEffectsDraft;
         UiLayoutManager.applyStatusHudLayout(this.statusDraft, true);
         UiLayoutManager.applyInspectorHudLayout(this.inspectorDraft, true);
+        if (this.onSavedAvoidEffects != null) {
+            this.onSavedAvoidEffects.accept(this.avoidEffectsDraft);
+        }
         if (this.minecraft != null && this.minecraft.player != null) {
             this.minecraft.player.sendSystemMessage(
                     TextLayout.preservedLiteral("§a[AnonymousTranslator] ✔ บันทึกตำแหน่งและขนาด HUD เรียบร้อยแล้ว!")
@@ -215,7 +228,6 @@ public class HudLayoutEditorScreen extends Screen {
         UiLayoutManager.HudRect statusRect = computeStatusRect(this.minecraft, dummy);
         UiLayoutManager.HudRect inspRect = computeInspectorRect(this.minecraft, dummy);
 
-        // If user clicks on currently selected target first when overlapping, prefer it
         if (this.selectedTarget == TARGET_INSPECTOR && insideRect(mx, my, inspRect)) {
             startDrag(TARGET_INSPECTOR, mx, my, inspRect);
             return true;
@@ -302,10 +314,10 @@ public class HudLayoutEditorScreen extends Screen {
         int step = Screen.hasShiftDown() ? 5 : 1;
         int dx = 0;
         int dy = 0;
-        if (keyCode == 263) dx = -step; // LEFT
-        else if (keyCode == 262) dx = step; // RIGHT
-        else if (keyCode == 265) dy = -step; // UP
-        else if (keyCode == 264) dy = step; // DOWN
+        if (keyCode == 263) dx = -step;
+        else if (keyCode == 262) dx = step;
+        else if (keyCode == 265) dy = -step;
+        else if (keyCode == 264) dy = step;
 
         if ((dx != 0 || dy != 0) && this.minecraft != null) {
             int[] dummy = new int[2];
@@ -344,6 +356,11 @@ public class HudLayoutEditorScreen extends Screen {
         if (this.minecraft != null) {
             int[] statusSize = new int[2];
             UiLayoutManager.HudRect statusRect = computeStatusRect(this.minecraft, statusSize);
+
+            if (this.avoidEffectsDraft) {
+                renderPotionZonePreview(graphics, statusRect);
+            }
+
             TranslationStatusHud.renderStatusBox(
                     graphics,
                     this.minecraft,
@@ -384,6 +401,7 @@ public class HudLayoutEditorScreen extends Screen {
         try {
             UiLayoutManager.HudBoxLayout active = activeDraft();
             String infoLine = String.format(
+                    Locale.ROOT,
                     "§e%s §7| มุมยึด: §b%s §7| X:%d Y:%d | Scale: §a%.2fx §8(ลากเพื่อย้าย • Scroll ย่อขยาย)",
                     (this.selectedTarget == TARGET_STATUS ? "Status HUD" : "Inspector"),
                     active.anchor, active.offsetX, active.offsetY, active.scale
@@ -395,6 +413,32 @@ public class HudLayoutEditorScreen extends Screen {
         }
 
         super.render(graphics, mouseX, mouseY, delta);
+    }
+
+    private void renderPotionZonePreview(GuiGraphics graphics, UiLayoutManager.HudRect statusRect) {
+        int yBase = this.minecraft.isDemo() ? 16 : 1;
+        int box1X = Math.max(2, this.width - 25);
+        int box2X = Math.max(2, this.width - 50);
+
+        TranslationManager.pushSkipLiterals();
+        try {
+            graphics.fill(box2X, yBase, box2X + 24, yBase + 24, 0x4422C55E);
+            graphics.renderOutline(box2X, yBase, 24, 24, 0xAA4ADE80);
+            graphics.fill(box1X, yBase, box1X + 24, yBase + 24, 0x4422C55E);
+            graphics.renderOutline(box1X, yBase, 24, 24, 0xAA4ADE80);
+            graphics.drawCenteredString(this.font, "§aยา", box2X + 24, yBase + 8, 0xFFFFFF);
+
+            UiLayoutManager.HudRect avoided = TranslationStatusHud.applyPotionAvoidance(
+                    this.minecraft, statusRect, this.width, this.height, 2, 0
+            );
+            if (avoided.y() != statusRect.y()) {
+                graphics.fill(avoided.x(), avoided.y(), avoided.x() + avoided.width(), avoided.y() + avoided.height(), 0x3338BDF8);
+                graphics.renderOutline(avoided.x(), avoided.y(), avoided.width(), avoided.height(), 0xCC38BDF8);
+                graphics.drawString(this.font, "§b↓ ตำแหน่งหลบยา", avoided.x() + 4, avoided.y() + 4, 0xFFFFFF, true);
+            }
+        } finally {
+            TranslationManager.popSkipLiterals();
+        }
     }
 
     @Override

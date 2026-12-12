@@ -1,3 +1,5 @@
+// --- START OF FILE main/java/org/intonico/anonymoustranslator/PrefetchManager.java ---
+
 package org.intonico.anonymoustranslator;
 
 import java.util.ArrayList;
@@ -120,8 +122,23 @@ public final class PrefetchManager {
             return;
         }
 
+        if (CacheUpgradeManager.isRunning()) {
+            client.player.sendSystemMessage(TextLayout.preservedLiteral(
+                    "§e[AnonymousTranslator] กำลังอัปเกรดคำแปลด้วย AI อยู่! กรุณารอให้เสร็จหรือพิมพ์ §c/at upgrade cancel §eก่อนเริ่ม Prefetch"
+            ));
+            return;
+        }
+
         if (!IS_RUNNING.compareAndSet(false, true)) {
             client.player.sendSystemMessage(TextLayout.preservedLiteral("§e[AnonymousTranslator] การแปลล่วงหน้ากำลังทำงานอยู่แล้ว! (พิมพ์ §c/at prefetch cancel §eเพื่อหยุด)"));
+            return;
+        }
+
+        if (CacheUpgradeManager.isRunning()) {
+            IS_RUNNING.set(false);
+            client.player.sendSystemMessage(TextLayout.preservedLiteral(
+                    "§e[AnonymousTranslator] กำลังอัปเกรดคำแปลด้วย AI อยู่! กรุณารอให้เสร็จหรือพิมพ์ §c/at upgrade cancel §eก่อนเริ่ม Prefetch"
+            ));
             return;
         }
 

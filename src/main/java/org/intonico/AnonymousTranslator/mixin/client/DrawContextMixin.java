@@ -1,3 +1,5 @@
+// --- START OF FILE main/java/org/intonico/anonymoustranslator/mixin/client/DrawContextMixin.java ---
+
 package org.intonico.anonymoustranslator.mixin.client;
 
 import java.util.ArrayDeque;
@@ -33,6 +35,10 @@ public abstract class DrawContextMixin {
     @Unique
     private static final ThreadLocal<Deque<Long>> anonymoustranslator$ignoredTooltipStack =
             ThreadLocal.withInitial(ArrayDeque::new);
+
+    @Unique
+    private static final ThreadLocal<long[]> anonymoustranslator$tooltipDepthState =
+            ThreadLocal.withInitial(() -> new long[]{ -1L, 0L });
 
     @Inject(
             method = "drawString(Lnet/minecraft/client/gui/Font;Lnet/minecraft/network/chat/Component;IIIZ)I",
@@ -108,13 +114,23 @@ public abstract class DrawContextMixin {
             require = 0
     )
     private List<FormattedCharSequence> anonymoustranslator$renderTooltipOrdered(List<FormattedCharSequence> lines) {
-        if (anonymoustranslator$isTooltipIgnored()) {
+        boolean outermost = anonymoustranslator$enterTooltipRender();
+        if (!outermost || anonymoustranslator$isTooltipIgnored()) {
             return lines;
         }
         if (!BilingualSearchManager.isIndexing() && !TranslationManager.isScreenProtectedContext()) {
             LiveEditorManager.captureGeneralOrderedTooltip(lines);
         }
         return TextLayout.translateAndWrapOrdered(lines);
+    }
+
+    @Inject(
+            method = "renderTooltip(Lnet/minecraft/client/gui/Font;Ljava/util/List;II)V",
+            at = @At("RETURN"),
+            require = 0
+    )
+    private void anonymoustranslator$afterRenderTooltipOrdered(CallbackInfo ci) {
+        anonymoustranslator$exitTooltipRender();
     }
 
     @ModifyVariable(
@@ -124,13 +140,23 @@ public abstract class DrawContextMixin {
             require = 0
     )
     private List<FormattedCharSequence> anonymoustranslator$renderTooltipPositioned(List<FormattedCharSequence> lines) {
-        if (anonymoustranslator$isTooltipIgnored()) {
+        boolean outermost = anonymoustranslator$enterTooltipRender();
+        if (!outermost || anonymoustranslator$isTooltipIgnored()) {
             return lines;
         }
         if (!BilingualSearchManager.isIndexing() && !TranslationManager.isScreenProtectedContext()) {
             LiveEditorManager.captureGeneralOrderedTooltip(lines);
         }
         return TextLayout.translateAndWrapOrdered(lines);
+    }
+
+    @Inject(
+            method = "renderTooltip(Lnet/minecraft/client/gui/Font;Ljava/util/List;Lnet/minecraft/client/gui/screens/inventory/tooltip/ClientTooltipPositioner;II)V",
+            at = @At("RETURN"),
+            require = 0
+    )
+    private void anonymoustranslator$afterRenderTooltipPositioned(CallbackInfo ci) {
+        anonymoustranslator$exitTooltipRender();
     }
 
     @ModifyVariable(
@@ -140,13 +166,23 @@ public abstract class DrawContextMixin {
             require = 0
     )
     private List<Component> anonymoustranslator$renderComponentTooltip(List<Component> lines) {
-        if (anonymoustranslator$isTooltipIgnored()) {
+        boolean outermost = anonymoustranslator$enterTooltipRender();
+        if (!outermost || anonymoustranslator$isTooltipIgnored()) {
             return lines;
         }
         if (!BilingualSearchManager.isIndexing() && !TranslationManager.isScreenProtectedContext()) {
             LiveEditorManager.captureGeneralTooltip(lines);
         }
         return anonymoustranslator$maybeAppendGeneralInspector(TextLayout.translateAndWrapTooltip(lines));
+    }
+
+    @Inject(
+            method = "renderComponentTooltip(Lnet/minecraft/client/gui/Font;Ljava/util/List;II)V",
+            at = @At("RETURN"),
+            require = 0
+    )
+    private void anonymoustranslator$afterRenderComponentTooltip(CallbackInfo ci) {
+        anonymoustranslator$exitTooltipRender();
     }
 
     @ModifyVariable(
@@ -156,13 +192,23 @@ public abstract class DrawContextMixin {
             require = 0
     )
     private List<Component> anonymoustranslator$renderTooltipOptional(List<Component> lines) {
-        if (anonymoustranslator$isTooltipIgnored()) {
+        boolean outermost = anonymoustranslator$enterTooltipRender();
+        if (!outermost || anonymoustranslator$isTooltipIgnored()) {
             return lines;
         }
         if (!BilingualSearchManager.isIndexing() && !TranslationManager.isScreenProtectedContext()) {
             LiveEditorManager.captureGeneralTooltip(lines);
         }
         return anonymoustranslator$maybeAppendGeneralInspector(TextLayout.translateAndWrapTooltip(lines));
+    }
+
+    @Inject(
+            method = "renderTooltip(Lnet/minecraft/client/gui/Font;Ljava/util/List;Ljava/util/Optional;II)V",
+            at = @At("RETURN"),
+            require = 0
+    )
+    private void anonymoustranslator$afterRenderTooltipOptional(CallbackInfo ci) {
+        anonymoustranslator$exitTooltipRender();
     }
 
     @Inject(
@@ -199,16 +245,6 @@ public abstract class DrawContextMixin {
         anonymoustranslator$pushTooltipIgnored(ModFilterManager.isItemIgnored(stack));
     }
 
-    @Inject(
-            method = "renderComponentTooltip(Lnet/minecraft/client/gui/Font;Ljava/util/List;IILnet/minecraft/world/item/ItemStack;)V",
-            at = @At("RETURN"),
-            require = 0,
-            remap = false
-    )
-    private void anonymoustranslator$afterForgeTooltip(CallbackInfo ci) {
-        anonymoustranslator$popIgnoredTooltipStack();
-    }
-
     @ModifyVariable(
             method = "renderComponentTooltip(Lnet/minecraft/client/gui/Font;Ljava/util/List;IILnet/minecraft/world/item/ItemStack;)V",
             at = @At("HEAD"),
@@ -217,13 +253,51 @@ public abstract class DrawContextMixin {
             remap = false
     )
     private List<? extends FormattedText> anonymoustranslator$renderForgeComponentTooltip(List<? extends FormattedText> lines) {
-        if (anonymoustranslator$isTooltipIgnored()) {
+        boolean outermost = anonymoustranslator$enterTooltipRender();
+        if (!outermost || anonymoustranslator$isTooltipIgnored()) {
             return lines;
         }
         if (!BilingualSearchManager.isIndexing() && !TranslationManager.isScreenProtectedContext()) {
             anonymoustranslator$captureFormattedList(lines);
         }
         return TextLayout.translateAndWrapFormatted(lines);
+    }
+
+    @Inject(
+            method = "renderComponentTooltip(Lnet/minecraft/client/gui/Font;Ljava/util/List;IILnet/minecraft/world/item/ItemStack;)V",
+            at = @At("RETURN"),
+            require = 0,
+            remap = false
+    )
+    private void anonymoustranslator$afterForgeTooltip(CallbackInfo ci) {
+        anonymoustranslator$exitTooltipRender();
+        anonymoustranslator$popIgnoredTooltipStack();
+    }
+
+    @Unique
+    private static boolean anonymoustranslator$enterTooltipRender() {
+        long[] state = anonymoustranslator$tooltipDepthState.get();
+        int epoch = TranslationManager.tickEpoch();
+        if (state[0] != epoch) {
+            state[0] = epoch;
+            state[1] = 0L;
+        }
+        boolean outermost = (state[1] == 0L);
+        state[1]++;
+        return outermost;
+    }
+
+    @Unique
+    private static void anonymoustranslator$exitTooltipRender() {
+        long[] state = anonymoustranslator$tooltipDepthState.get();
+        if (state[0] == TranslationManager.tickEpoch() && state[1] > 0L) {
+            state[1]--;
+            if (state[1] == 0L) {
+                anonymoustranslator$tooltipDepthState.remove();
+            }
+        } else {
+            anonymoustranslator$tooltipDepthState.remove();
+        }
     }
 
     @Unique

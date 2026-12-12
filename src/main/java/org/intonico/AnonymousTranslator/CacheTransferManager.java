@@ -1,3 +1,5 @@
+// --- START OF FILE main/java/org/intonico/anonymoustranslator/CacheTransferManager.java ---
+
 package org.intonico.anonymoustranslator;
 
 import com.google.gson.Gson;
@@ -320,9 +322,12 @@ public final class CacheTransferManager {
             String key = kv.getKey();
             String val = kv.getValue();
             if (key == null || val == null || key.isBlank() || val.isBlank()) continue;
+            String rawLookupKey = key;
             if (key.startsWith("lit:")) key = key.substring(4);
-            if (key.contains("§x§7§C§A§F§0§") && val.contains("§x§7§C§A§F§0§")) {
+            if (key.contains("§x§7§C§A§F§0§")) {
                 key = key.replace("§x§7§C§A§F§0§", "§x§4§1§5§4§0§");
+            }
+            if (val.contains("§x§7§C§A§F§0§")) {
                 val = val.replace("§x§7§C§A§F§0§", "§x§4§1§5§4§0§");
             }
             if (TranslationManager.isKeyExcluded(key)) continue;
@@ -334,7 +339,7 @@ public final class CacheTransferManager {
                 if (asOverride) {
                     TranslationManager.putManualOverride(key, sanitized);
                 } else {
-                    String tier = resolveImportedTier(key, sourcesMap, defaultTier);
+                    String tier = resolveImportedTier(key, rawLookupKey, sourcesMap, defaultTier);
                     TranslationManager.putCacheWithSource(key, sanitized, tier);
                 }
                 added++;
@@ -343,9 +348,15 @@ public final class CacheTransferManager {
         return added;
     }
 
-    private static String resolveImportedTier(String key, Map<String, String> sourcesMap, String defaultTier) {
+    private static String resolveImportedTier(String key, String rawKey, Map<String, String> sourcesMap, String defaultTier) {
         if (sourcesMap != null) {
             String rawTier = sourcesMap.get(key);
+            if (rawTier == null && !rawKey.equals(key)) {
+                rawTier = sourcesMap.get(rawKey);
+            }
+            if (rawTier == null && key.contains("§x§4§1§5§4§0§")) {
+                rawTier = sourcesMap.get(key.replace("§x§4§1§5§4§0§", "§x§7§C§A§F§0§"));
+            }
             if (rawTier != null) {
                 if (TranslationManager.SOURCE_AI.equalsIgnoreCase(rawTier)
                         || TranslationManager.SOURCE_MANUAL.equalsIgnoreCase(rawTier)) {
@@ -387,9 +398,12 @@ public final class CacheTransferManager {
             String key = kv.getKey();
             String val = kv.getValue();
             if (key == null || val == null || key.isBlank() || val.isBlank()) continue;
+            String rawLookupKey = key;
             if (key.startsWith("lit:")) key = key.substring(4);
-            if (key.contains("§x§7§C§A§F§0§") && val.contains("§x§7§C§A§F§0§")) {
+            if (key.contains("§x§7§C§A§F§0§")) {
                 key = key.replace("§x§7§C§A§F§0§", "§x§4§1§5§4§0§");
+            }
+            if (val.contains("§x§7§C§A§F§0§")) {
                 val = val.replace("§x§7§C§A§F§0§", "§x§4§1§5§4§0§");
             }
             if (TranslationManager.isKeyExcluded(key)) continue;
@@ -399,7 +413,7 @@ public final class CacheTransferManager {
             if (sanitized != null && !sanitized.equals(diskMap.get(key))) {
                 diskMap.put(key, sanitized);
                 if (writtenSourcesOut != null) {
-                    writtenSourcesOut.put(key, resolveImportedTier(key, sourcesMap, defaultTier));
+                    writtenSourcesOut.put(key, resolveImportedTier(key, rawLookupKey, sourcesMap, defaultTier));
                 }
                 added++;
             }
@@ -474,7 +488,7 @@ public final class CacheTransferManager {
             return null;
         }
         if (!DynamicNumberMasker.preservesAllTokens(key, cleaned)
-                || !PlaceholderGuard.preservesFormatSpecifiers(key, cleaned)
+                || !PlaceholderGuard.preservesFormatSpecifiers(sourceForSpaces, cleaned)
                 || !PlaceholderGuard.preservesTechnicalUnits(sourceForSpaces, cleaned)) {
             return null;
         }

@@ -1,3 +1,5 @@
+// --- START OF FILE main/java/org/intonico/anonymoustranslator/PrefetchScanner.java ---
+
 package org.intonico.anonymoustranslator;
 
 import com.google.gson.JsonArray;
@@ -49,6 +51,9 @@ public final class PrefetchScanner {
             Map<ResourceLocation, Resource> patchouliClientFiles,
             Map<ResourceLocation, Resource> patchouliServerFiles,
             Map<ResourceLocation, Resource> guideMdFiles,
+            Map<ResourceLocation, Resource> mantleBookFiles,
+            Map<ResourceLocation, Resource> txtBookFiles,
+            Map<ResourceLocation, Resource> modonomiconFiles,
             Map<ResourceLocation, Resource> advancementJsonFiles,
             List<String> clientAdvancementLiterals,
             List<String> clientQuestLiterals
@@ -76,6 +81,7 @@ public final class PrefetchScanner {
             "%%|(?<![\\d}])%(?:\\d+\\$)?[-#+0,(]*\\d*(?:\\.\\d+)?[bBhHsScCdoxXeEfgGaA]|\\$\\([^)]*\\)|\\{[^{}]+\\}|§x(?:§[0-9a-fA-F]){6}|§[0-9a-fk-orxKORX]"
     );
     private static final Pattern MDX_INLINE_TAG = Pattern.compile("</?[A-Z][A-Za-z0-9]*(?:\\s[^>]*)?/?>");
+    private static final Pattern CITADEL_INLINE_TAG = Pattern.compile("<(?:entity|item|recipe|image|NEWLINE)[^>]*>", Pattern.CASE_INSENSITIVE);
     private static final Pattern I18N_DOTTED_KEY = Pattern.compile("^[a-z0-9_.-]+\\.[a-z0-9_.-]+$");
 
     private PrefetchScanner() {}
@@ -105,11 +111,16 @@ public final class PrefetchScanner {
         String targetFile = mcLang.toLowerCase(Locale.ROOT) + ".json";
 
         ResourceManager clientRm = client.getResourceManager();
+        MinecraftServer server = client.getSingleplayerServer();
+
         Map<ResourceLocation, Resource> enLang = Map.of();
         Map<ResourceLocation, Resource> targetLang = Map.of();
         Map<ResourceLocation, Resource> patchouliClient = Map.of();
         Map<ResourceLocation, Resource> patchouliServer = Map.of();
         Map<ResourceLocation, Resource> guideMd = Map.of();
+        Map<ResourceLocation, Resource> mantleBooks = Map.of();
+        Map<ResourceLocation, Resource> txtBooks = Map.of();
+        Map<ResourceLocation, Resource> modonomicons = Map.of();
         Map<ResourceLocation, Resource> advJsons = Map.of();
         List<String> clientAdvLiterals = new ArrayList<>();
         List<String> clientQuestLiterals = new ArrayList<>();
@@ -118,7 +129,8 @@ public final class PrefetchScanner {
                 || scope == PrefetchManager.Scope.LANG
                 || scope == PrefetchManager.Scope.ITEMS) {
             enLang = safeListResources(clientRm, "lang",
-                    loc -> loc.getPath().endsWith("en_us.json") && (mod == null || loc.getNamespace().equalsIgnoreCase(mod)));
+                    loc -> (loc.getPath().endsWith("/en_us.json") || loc.getPath().equals("lang/en_us.json"))
+                            && (mod == null || loc.getNamespace().equalsIgnoreCase(mod)));
             if (!"en_us".equalsIgnoreCase(mcLang)) {
                 targetLang = safeListResources(clientRm, "lang",
                         loc -> loc.getPath().endsWith("/" + targetFile) || loc.getPath().equals("lang/" + targetFile));
@@ -135,9 +147,10 @@ public final class PrefetchScanner {
         if (scope == PrefetchManager.Scope.ALL || scope == PrefetchManager.Scope.BOOKS) {
             patchouliClient = safeListResources(clientRm, "patchouli_books",
                     loc -> loc.getPath().endsWith(".json") && matchesModFilter(loc, mod));
-            MinecraftServer server = client.getSingleplayerServer();
             if (server != null) {
                 patchouliServer = safeListResources(server.getResourceManager(), "patchouli_books",
+                        loc -> loc.getPath().endsWith(".json") && matchesModFilter(loc, mod));
+                modonomicons = safeListResources(server.getResourceManager(), "modonomicons",
                         loc -> loc.getPath().endsWith(".json") && matchesModFilter(loc, mod));
             }
             Map<ResourceLocation, Resource> collectedGuides = new LinkedHashMap<>();
@@ -146,10 +159,19 @@ public final class PrefetchScanner {
                         loc -> loc.getPath().endsWith(".md") && matchesModFilter(loc, mod)));
             }
             guideMd = collectedGuides;
+
+            mantleBooks = safeListResources(clientRm, "book",
+                    loc -> loc.getPath().endsWith(".json") && matchesModFilter(loc, mod));
+
+            Map<ResourceLocation, Resource> collectedTxt = new LinkedHashMap<>();
+            for (String txtDir : new String[]{"book", "books", "manual"}) {
+                collectedTxt.putAll(safeListResources(clientRm, txtDir,
+                        loc -> loc.getPath().endsWith(".txt") && matchesModFilter(loc, mod)));
+            }
+            txtBooks = collectedTxt;
         }
 
         if (scope == PrefetchManager.Scope.ALL || scope == PrefetchManager.Scope.ADVANCEMENTS) {
-            MinecraftServer server = client.getSingleplayerServer();
             if (server != null) {
                 advJsons = safeListResources(server.getResourceManager(), "advancements",
                         loc -> loc.getPath().endsWith(".json") && (mod == null || loc.getNamespace().equalsIgnoreCase(mod)));
@@ -186,6 +208,9 @@ public final class PrefetchScanner {
                 patchouliClient,
                 patchouliServer,
                 guideMd,
+                mantleBooks,
+                txtBooks,
+                modonomicons,
                 advJsons,
                 clientAdvLiterals,
                 clientQuestLiterals
@@ -353,9 +378,13 @@ public final class PrefetchScanner {
                 || scope == PrefetchManager.Scope.ITEMS) {
             langCount = scanLangFiles(snap, scope, mod, unique, skippedExisting);
         }
-        if ((scope == PrefetchManager.Scope.ALL || scope == PrefetchManager.Scope.QUESTS)
-                && (mod == null || "ftbquests".equals(mod))) {
-            questCount = scanFtbQuests(snap, unique, skippedExisting);
+        if (scope == PrefetchManager.Scope.ALL || scope == PrefetchManager.Scope.QUESTS) {
+            if (mod == null || "ftbquests".equals(mod)) {
+                questCount += scanFtbQuests(snap, unique, skippedExisting);
+            }
+            if (mod == null || "heracles".equals(mod)) {
+                questCount += scanHeraclesQuests(snap, unique);
+            }
         }
         if (scope == PrefetchManager.Scope.ALL || scope == PrefetchManager.Scope.BOOKS) {
             bookCount = scanBooks(snap, mod, unique, skippedExisting);
@@ -538,6 +567,84 @@ public final class PrefetchScanner {
             }
         } catch (Exception e) {
             AnonymousTranslator.LOGGER.debug("[{}] สแกน FTB Quests ไม่สำเร็จ: {}", AnonymousTranslator.DISPLAY_NAME, e.getMessage());
+        }
+        return added;
+    }
+
+    private static int scanHeraclesQuests(Snapshot snap, Map<String, PrefetchItem> unique) {
+        if (ModFilterManager.isNamespaceIgnored("heracles")) {
+            return 0;
+        }
+        Path heraclesRoot = snap.gameDir().resolve("config").resolve("heracles").resolve("quests");
+        if (!Files.isDirectory(heraclesRoot)) {
+            return 0;
+        }
+
+        int added = 0;
+        try (Stream<Path> walk = Files.walk(heraclesRoot)) {
+            List<Path> files = walk.filter(p -> Files.isRegularFile(p) && p.toString().toLowerCase(Locale.ROOT).endsWith(".json")).toList();
+            for (Path file : files) {
+                try {
+                    String jsonStr = Files.readString(file, StandardCharsets.UTF_8);
+                    JsonElement root = JsonParser.parseString(jsonStr);
+                    if (root == null || !root.isJsonObject()) continue;
+                    JsonObject obj = root.getAsJsonObject();
+
+                    if (obj.has("display") && obj.get("display").isJsonObject()) {
+                        JsonObject display = obj.getAsJsonObject("display");
+                        added += extractHeraclesTextElement(display.get("title"), unique);
+                        added += extractHeraclesTextElement(display.get("subtitle"), unique);
+                        added += extractHeraclesTextElement(display.get("description"), unique);
+                    }
+                    if (obj.has("tasks") && obj.get("tasks").isJsonObject()) {
+                        for (Map.Entry<String, JsonElement> entry : obj.getAsJsonObject("tasks").entrySet()) {
+                            if (entry.getValue().isJsonObject()) {
+                                added += extractHeraclesTextElement(entry.getValue().getAsJsonObject().get("title"), unique);
+                            }
+                        }
+                    }
+                    if (obj.has("rewards") && obj.get("rewards").isJsonObject()) {
+                        for (Map.Entry<String, JsonElement> entry : obj.getAsJsonObject("rewards").entrySet()) {
+                            if (entry.getValue().isJsonObject()) {
+                                added += extractHeraclesTextElement(entry.getValue().getAsJsonObject().get("title"), unique);
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {}
+            }
+        } catch (Exception e) {
+            AnonymousTranslator.LOGGER.debug("[{}] สแกน Heracles Quests ไม่สำเร็จ: {}", AnonymousTranslator.DISPLAY_NAME, e.getMessage());
+        }
+        return added;
+    }
+
+    private static int extractHeraclesTextElement(JsonElement el, Map<String, PrefetchItem> unique) {
+        if (el == null || el.isJsonNull()) return 0;
+        if (el.isJsonPrimitive()) {
+            String raw = el.getAsString();
+            if (raw != null && !looksLikeBookI18nKey(raw)) {
+                return addLiteralCandidate(TranslationManager.unwrapSoftBreaks(raw), "quest", unique) ? 1 : 0;
+            }
+            return 0;
+        }
+        int added = 0;
+        if (el.isJsonArray()) {
+            for (JsonElement item : el.getAsJsonArray()) {
+                added += extractHeraclesTextElement(item, unique);
+            }
+            return added;
+        }
+        if (el.isJsonObject()) {
+            JsonObject obj = el.getAsJsonObject();
+            if (obj.has("translate")) return 0;
+            if (obj.has("text") && obj.get("text").isJsonPrimitive()) {
+                added += extractHeraclesTextElement(obj.get("text"), unique);
+            }
+            if (obj.has("extra") && obj.get("extra").isJsonArray()) {
+                for (JsonElement ex : obj.getAsJsonArray("extra")) {
+                    added += extractHeraclesTextElement(ex, unique);
+                }
+            }
         }
         return added;
     }
@@ -804,6 +911,181 @@ public final class PrefetchScanner {
             } catch (Exception ignored) {}
         }
 
+        added += scanMantleBooks(snap, mod, targetSegment, unique, skippedExisting);
+        added += scanModonomicons(snap, mod, unique);
+        added += scanTxtBooks(snap, mod, targetSegment, unique, skippedExisting);
+
+        return added;
+    }
+
+    private static int scanMantleBooks(
+            Snapshot snap, String mod, String targetSegment, Map<String, PrefetchItem> unique, int[] skippedExisting
+    ) {
+        int added = 0;
+        Set<String> existingTarget = new HashSet<>();
+        for (ResourceLocation loc : snap.mantleBookFiles().keySet()) {
+            String lower = loc.toString().toLowerCase(Locale.ROOT);
+            if (lower.contains(targetSegment)) {
+                existingTarget.add(lower.replace(targetSegment, "/en_us/"));
+            }
+        }
+        for (Map.Entry<ResourceLocation, Resource> entry : snap.mantleBookFiles().entrySet()) {
+            if (ModFilterManager.isNamespaceIgnored(entry.getKey().getNamespace()) || !matchesModFilter(entry.getKey(), mod)) {
+                continue;
+            }
+            String lower = entry.getKey().toString().toLowerCase(Locale.ROOT);
+            if (isNonEnglishBookPath(lower, snap.targetMcLang())) continue;
+            if (existingTarget.contains(lower)) {
+                skippedExisting[0]++;
+                continue;
+            }
+            try (InputStream in = entry.getValue().open()) {
+                String jsonStr = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                added += extractMantleBookJson(jsonStr, unique);
+            } catch (Exception ignored) {}
+        }
+        return added;
+    }
+
+    private static int extractMantleBookJson(String jsonStr, Map<String, PrefetchItem> unique) {
+        int added = 0;
+        try {
+            JsonElement root = JsonParser.parseString(jsonStr);
+            if (root == null || !root.isJsonObject()) return 0;
+            JsonObject obj = root.getAsJsonObject();
+
+            if (addBookField(obj, "title", false, unique)) added++;
+            if (addBookField(obj, "subtitle", false, unique)) added++;
+            if (addBookField(obj, "description", true, unique)) added++;
+
+            if (obj.has("text")) {
+                JsonElement textEl = obj.get("text");
+                if (textEl.isJsonPrimitive()) {
+                    if (addBookField(obj, "text", true, unique)) added++;
+                } else if (textEl.isJsonArray()) {
+                    StringBuilder para = new StringBuilder();
+                    for (JsonElement partEl : textEl.getAsJsonArray()) {
+                        if (partEl.isJsonPrimitive()) {
+                            String s = partEl.getAsString();
+                            if (s != null && !s.isBlank() && !looksLikeBookI18nKey(s)) {
+                                if (para.length() > 0) para.append(' ');
+                                para.append(s.trim());
+                            }
+                        } else if (partEl.isJsonObject()) {
+                            JsonObject partObj = partEl.getAsJsonObject();
+                            boolean newPara = partObj.has("paragraph") && partObj.get("paragraph").isJsonPrimitive()
+                                    && partObj.get("paragraph").getAsBoolean();
+                            if (newPara && para.length() > 0) {
+                                if (addLiteralCandidate(para.toString(), "book/lore", unique)) added++;
+                                para.setLength(0);
+                            }
+                            if (partObj.has("text") && partObj.get("text").isJsonPrimitive()) {
+                                String s = partObj.get("text").getAsString();
+                                if (s != null && !s.isBlank() && !looksLikeBookI18nKey(s)) {
+                                    if (para.length() > 0) para.append(' ');
+                                    para.append(s.trim());
+                                }
+                            }
+                        }
+                    }
+                    if (para.length() > 0) {
+                        if (addLiteralCandidate(para.toString(), "book/lore", unique)) added++;
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return added;
+    }
+
+    private static int scanModonomicons(Snapshot snap, String mod, Map<String, PrefetchItem> unique) {
+        int added = 0;
+        for (Map.Entry<ResourceLocation, Resource> entry : snap.modonomiconFiles().entrySet()) {
+            if (ModFilterManager.isNamespaceIgnored(entry.getKey().getNamespace()) || !matchesModFilter(entry.getKey(), mod)) {
+                continue;
+            }
+            try (InputStream in = entry.getValue().open()) {
+                String jsonStr = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                JsonElement root = JsonParser.parseString(jsonStr);
+                if (root != null && root.isJsonObject()) {
+                    added += extractModonomiconObject(root.getAsJsonObject(), unique);
+                }
+            } catch (Exception ignored) {}
+        }
+        return added;
+    }
+
+    private static int extractModonomiconObject(JsonObject obj, Map<String, PrefetchItem> unique) {
+        int added = 0;
+        if (addBookField(obj, "name", false, unique)) added++;
+        if (addBookField(obj, "title", false, unique)) added++;
+        if (addBookField(obj, "subtitle", true, unique)) added++;
+        if (addBookField(obj, "description", true, unique)) added++;
+        if (addBookField(obj, "text", true, unique)) added++;
+
+        if (obj.has("pages") && obj.get("pages").isJsonArray()) {
+            for (JsonElement pEl : obj.getAsJsonArray("pages")) {
+                if (pEl.isJsonObject()) {
+                    added += extractModonomiconObject(pEl.getAsJsonObject(), unique);
+                }
+            }
+        }
+        return added;
+    }
+
+    private static int scanTxtBooks(
+            Snapshot snap, String mod, String targetSegment, Map<String, PrefetchItem> unique, int[] skippedExisting
+    ) {
+        int added = 0;
+        Set<String> existingTarget = new HashSet<>();
+        for (ResourceLocation loc : snap.txtBookFiles().keySet()) {
+            String lower = loc.toString().toLowerCase(Locale.ROOT);
+            if (lower.contains(targetSegment)) {
+                existingTarget.add(lower.replace(targetSegment, "/en_us/"));
+            }
+        }
+        for (Map.Entry<ResourceLocation, Resource> entry : snap.txtBookFiles().entrySet()) {
+            if (ModFilterManager.isNamespaceIgnored(entry.getKey().getNamespace()) || !matchesModFilter(entry.getKey(), mod)) {
+                continue;
+            }
+            String lower = entry.getKey().toString().toLowerCase(Locale.ROOT);
+            if (isNonEnglishBookPath(lower, snap.targetMcLang())) continue;
+            if (existingTarget.contains(lower)) {
+                skippedExisting[0]++;
+                continue;
+            }
+            try (InputStream in = entry.getValue().open()) {
+                String txt = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                added += extractTxtBookParagraphs(txt, unique);
+            } catch (Exception ignored) {}
+        }
+        return added;
+    }
+
+    private static int extractTxtBookParagraphs(String txt, Map<String, PrefetchItem> unique) {
+        int added = 0;
+        String[] lines = txt.replace("\r\n", "\n").split("\n", -1);
+        StringBuilder para = new StringBuilder();
+        for (String rawLine : lines) {
+            String trimmed = rawLine.trim();
+            if (trimmed.isEmpty()) {
+                if (para.length() > 0) {
+                    String prepared = TranslationManager.prepareBookText(para.toString());
+                    if (addLiteralCandidate(prepared, "book/lore", unique)) added++;
+                    para.setLength(0);
+                }
+                continue;
+            }
+            String clean = CITADEL_INLINE_TAG.matcher(trimmed).replaceAll(" ").trim();
+            if (clean.isEmpty()) {
+                continue;
+            }
+            if (para.length() > 0) para.append(' ');
+            para.append(clean);
+        }
+        if (para.length() > 0) {
+            String prepared = TranslationManager.prepareBookText(para.toString());
+            if (addLiteralCandidate(prepared, "book/lore", unique)) added++;
+        }
         return added;
     }
 

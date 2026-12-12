@@ -1,7 +1,12 @@
+// --- START OF FILE main/java/org/intonico/anonymoustranslator/client/LiveEditScreen.java ---
+
 package org.intonico.anonymoustranslator.client;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -21,6 +26,8 @@ public class LiveEditScreen extends Screen {
     private final Screen parent;
     private final ModWindowController window = new ModWindowController(UiLayoutManager.WIN_LIVE_EDIT, 296, 214, 272, 204);
     private final List<LiveEditorManager.EditableLine> lines;
+    private final Map<Integer, String> unsavedEdits = new HashMap<>();
+    private final Map<Integer, String> unsavedHints = new HashMap<>();
     private int selectedIndex = 0;
 
     private EditBox editBox;
@@ -37,8 +44,6 @@ public class LiveEditScreen extends Screen {
     private boolean glossaryMode = false;
     private boolean translating = false;
     private int aiRequestToken = 0;
-    private String savedEditText = null;
-    private String savedAiHint = "";
     private String savedGlossaryEn = "";
     private String savedGlossaryTh = "";
     private String statusText = "";
@@ -52,16 +57,18 @@ public class LiveEditScreen extends Screen {
         } else {
             String orig = LiveEditorManager.getLastOriginal();
             String trans = LiveEditorManager.getLastTranslated();
-            this.lines = List.of(new LiveEditorManager.EditableLine("ข้อความ", orig, "ui label", orig, trans));
+            this.lines = new ArrayList<>(List.of(
+                    new LiveEditorManager.EditableLine("ข้อความ", orig, "ui label", orig, trans)
+            ));
         }
     }
 
     public LiveEditScreen(Screen parent, String originalText, String currentTranslation) {
         super(Component.literal("AnonymousTranslator Live Editor"));
         this.parent = parent;
-        this.lines = List.of(new LiveEditorManager.EditableLine(
+        this.lines = new ArrayList<>(List.of(new LiveEditorManager.EditableLine(
                 "ข้อความ", originalText, "ui label", originalText, currentTranslation
-        ));
+        )));
     }
 
     private LiveEditorManager.EditableLine currentLine() {
@@ -89,16 +96,19 @@ public class LiveEditScreen extends Screen {
         this.prevBtn.active = lines.size() > 1;
         this.nextBtn.active = lines.size() > 1;
 
-        String preservedValue = (this.savedEditText != null) ? this.savedEditText : line.currentTranslation();
+        String preservedValue = this.unsavedEdits.containsKey(this.selectedIndex)
+                ? this.unsavedEdits.get(this.selectedIndex)
+                : line.currentTranslation();
         this.editBox = new EditBox(this.font, innerX, winY + 62, innerW, 17, Component.literal("Edit Translation"));
         this.editBox.setMaxLength(2048);
         this.editBox.setValue(preservedValue != null ? preservedValue : "");
         this.addRenderableWidget(this.editBox);
 
+        String preservedHint = this.unsavedHints.getOrDefault(this.selectedIndex, "");
         this.aiHintBox = new EditBox(this.font, innerX, winY + 82, innerW, 16, Component.literal("AI Hint"));
         this.aiHintBox.setMaxLength(160);
         this.aiHintBox.setHint(Component.literal("§8คำสั่งเสริมให้ AI เช่น: ให้สั้นลง, นี่คือชื่อบอส (ไม่บังคับ)"));
-        this.aiHintBox.setValue(this.savedAiHint);
+        this.aiHintBox.setValue(preservedHint);
         this.addRenderableWidget(this.aiHintBox);
 
         int gap3 = 4;
@@ -144,23 +154,35 @@ public class LiveEditScreen extends Screen {
         );
         this.glossaryAddBtn.visible = glossaryMode;
 
-        int footerY = winY + winH - 23;
+        int footerY = winY + winH - 25;
         int fGap = 4;
-        int halfFooter = (innerW - fGap) / 2;
-        this.addRenderableWidget(Button.builder(Component.literal("§a✔ บันทึก (Save)"), b -> saveAndClose())
-                .bounds(innerX, footerY, halfFooter, 18).build());
-        this.addRenderableWidget(Button.builder(Component.literal("§c✖ ยกเลิก"), b -> onClose())
-                .bounds(innerX + halfFooter + fGap, footerY, innerW - halfFooter - fGap, 18).build());
+        if (this.lines.size() > 1) {
+            int w1 = Math.round((innerW - fGap * 2) * 0.35f);
+            int w2 = Math.round((innerW - fGap * 2) * 0.39f);
+            int w3 = innerW - w1 - w2 - fGap * 2;
+            this.addRenderableWidget(Button.builder(Component.literal("§a✔ บันทึก & ปิด"), b -> saveLine(true))
+                    .bounds(innerX, footerY, w1, 18).build());
+            this.addRenderableWidget(Button.builder(Component.literal("§b✔ บันทึก -> ถัดไป"), b -> saveLine(false))
+                    .bounds(innerX + w1 + fGap, footerY, w2, 18).build());
+            this.addRenderableWidget(Button.builder(Component.literal("§c✖ ปิด"), b -> onClose())
+                    .bounds(innerX + w1 + w2 + fGap * 2, footerY, w3, 18).build());
+        } else {
+            int halfFooter = (innerW - fGap) / 2;
+            this.addRenderableWidget(Button.builder(Component.literal("§a✔ บันทึก (Save)"), b -> saveLine(true))
+                    .bounds(innerX, footerY, halfFooter, 18).build());
+            this.addRenderableWidget(Button.builder(Component.literal("§c✖ ยกเลิก"), b -> onClose())
+                    .bounds(innerX + halfFooter + fGap, footerY, innerW - halfFooter - fGap, 18).build());
+        }
 
         this.setInitialFocus(this.editBox);
     }
 
     private void syncDrafts() {
         if (this.editBox != null) {
-            this.savedEditText = this.editBox.getValue();
+            this.unsavedEdits.put(this.selectedIndex, this.editBox.getValue());
         }
         if (this.aiHintBox != null) {
-            this.savedAiHint = this.aiHintBox.getValue();
+            this.unsavedHints.put(this.selectedIndex, this.aiHintBox.getValue());
         }
         if (this.glossaryEnBox != null) {
             this.savedGlossaryEn = this.glossaryEnBox.getValue();
@@ -176,8 +198,6 @@ public class LiveEditScreen extends Screen {
         selectedIndex = (selectedIndex + delta + lines.size()) % lines.size();
         this.aiRequestToken++;
         this.translating = false;
-        this.savedEditText = null;
-        this.savedAiHint = "";
         this.editBox = null;
         this.aiHintBox = null;
         this.statusText = "";
@@ -240,7 +260,7 @@ public class LiveEditScreen extends Screen {
                     if (aiBtn != null) aiBtn.active = true;
                     if (googleBtn != null) googleBtn.active = true;
                     if (selectedIndex == targetIdx && res != null && !res.isBlank()) {
-                        this.savedEditText = res;
+                        this.unsavedEdits.put(targetIdx, res);
                         if (editBox != null) {
                             editBox.setValue(res);
                         }
@@ -280,7 +300,7 @@ public class LiveEditScreen extends Screen {
                     if (aiBtn != null) aiBtn.active = true;
                     if (googleBtn != null) googleBtn.active = true;
                     if (selectedIndex == targetIdx && res != null && !res.isBlank()) {
-                        this.savedEditText = res;
+                        this.unsavedEdits.put(targetIdx, res);
                         if (editBox != null) {
                             editBox.setValue(res);
                         }
@@ -295,6 +315,8 @@ public class LiveEditScreen extends Screen {
 
     private void resetTranslation() {
         LiveEditorManager.EditableLine line = currentLine();
+        this.unsavedEdits.remove(this.selectedIndex);
+        this.unsavedHints.remove(this.selectedIndex);
         TranslationManager.removeOverrideAndCache(line.cacheKey());
         if (line.altCacheKey() != null && !line.altCacheKey().isBlank()) {
             TranslationManager.removeCache(line.altCacheKey());
@@ -311,7 +333,7 @@ public class LiveEditScreen extends Screen {
         onClose();
     }
 
-    private void saveAndClose() {
+    private void saveLine(boolean closeAfter) {
         LiveEditorManager.EditableLine line = currentLine();
         String newText = this.editBox.getValue().trim();
         if (newText.isBlank()) {
@@ -337,6 +359,11 @@ public class LiveEditScreen extends Screen {
             TranslationManager.saveDiskCacheAsync();
             BilingualSearchManager.requestDelayedSync(false);
 
+            this.lines.set(this.selectedIndex, new LiveEditorManager.EditableLine(
+                    line.label(), line.cacheKey(), line.altCacheKey(), line.context(), line.originalText(), finalValue
+            ));
+            this.unsavedEdits.put(this.selectedIndex, finalValue);
+
             if (this.minecraft != null && this.minecraft.player != null) {
                 if (TranslationManager.isKeyExcluded(line.cacheKey())) {
                     this.minecraft.player.sendSystemMessage(TextLayout.preservedLiteral(
@@ -349,7 +376,23 @@ public class LiveEditScreen extends Screen {
                 }
             }
         }
-        onClose();
+
+        if (closeAfter) {
+            onClose();
+            return;
+        }
+
+        int prevNum = this.selectedIndex + 1;
+        syncDrafts();
+        this.selectedIndex = (this.selectedIndex + 1) % this.lines.size();
+        this.aiRequestToken++;
+        this.translating = false;
+        this.editBox = null;
+        this.aiHintBox = null;
+        this.clearWidgets();
+        this.setFocused(null);
+        this.init();
+        this.statusText = "§a✔ บันทึกรายการที่ " + prevNum + " แล้ว! (กำลังแก้รายการที่ " + (this.selectedIndex + 1) + ")";
     }
 
     private static String restoreMissingPuaIcons(String original, String edited) {
@@ -420,7 +463,7 @@ public class LiveEditScreen extends Screen {
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         if (keyCode == 257 || keyCode == 335) {
             if (this.editBox != null && this.editBox.isFocused()) {
-                saveAndClose();
+                saveLine(true);
                 return true;
             }
             if (this.aiHintBox != null && this.aiHintBox.isFocused()) {
@@ -455,12 +498,15 @@ public class LiveEditScreen extends Screen {
 
         LiveEditorManager.EditableLine line = currentLine();
         String tierBadge = formatTierBadge(line);
+        boolean hasDirtyDraft = this.editBox != null
+                && !Objects.equals(this.editBox.getValue().trim(), (line.currentTranslation() == null ? "" : line.currentTranslation().trim()));
 
         TranslationManager.pushSkipLiterals();
         try {
             graphics.drawCenteredString(
                     this.font,
-                    "§b" + line.label() + " " + tierBadge + " §7(" + (selectedIndex + 1) + "/" + lines.size() + ")",
+                    "§b" + line.label() + " " + tierBadge + " §7(" + (selectedIndex + 1) + "/" + lines.size() + ")"
+                            + (hasDirtyDraft ? " §e*" : ""),
                     winX + winW / 2,
                     winY + 25,
                     0xFFFFFF
@@ -475,7 +521,7 @@ public class LiveEditScreen extends Screen {
             graphics.drawString(this.font, keyLine, innerX, winY + 51, 0xAAAAAA);
 
             if (statusText != null && !statusText.isBlank()) {
-                int statusY = glossaryMode ? (winY + winH - 35) : (winY + 144);
+                int statusY = glossaryMode ? (winY + winH - 36) : (winY + 144);
                 graphics.drawCenteredString(this.font, fitByWidth(this.font, statusText, innerW), winX + winW / 2, statusY, 0xFFFFFF);
             }
         } finally {

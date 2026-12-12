@@ -1,3 +1,5 @@
+// --- START OF FILE main/java/org/intonico/anonymoustranslator/client/GlossaryScreen.java ---
+
 package org.intonico.anonymoustranslator.client;
 
 import java.util.ArrayList;
@@ -69,7 +71,7 @@ public class GlossaryScreen extends Screen {
     }
 
     private int listTop() { return this.window.y() + 43; }
-    private int listBottom() { return this.window.y() + this.window.height() - 80; }
+    private int listBottom() { return this.window.y() + this.window.height() - 82; }
 
     @Override
     protected void init() {
@@ -308,7 +310,11 @@ public class GlossaryScreen extends Screen {
                 }
             }
         }
-        return super.mouseClicked(mouseX, mouseY, button);
+        boolean handled = super.mouseClicked(mouseX, mouseY, button);
+        if (!handled) {
+            this.setFocused(null);
+        }
+        return handled;
     }
 
     @Override

@@ -1,3 +1,5 @@
+// --- START OF FILE main/java/org/intonico/anonymoustranslator/GlossaryManager.java ---
+
 package org.intonico.anonymoustranslator;
 
 import com.google.gson.Gson;
@@ -23,6 +25,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.intonico.anonymoustranslator.client.TextLayout;
 
 public final class GlossaryManager {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
@@ -38,6 +41,7 @@ public final class GlossaryManager {
             "คอมพิวเตอร์", "คอนโทรลเลอร์", "เจเนอเรเตอร์", "คาปาซิเตอร์", "แบตเตอรี่",
             "เทอร์ไบน์", "รีแอคเตอร์", "โปรเซสเซอร์", "อินเตอร์เฟซ", "อินเวนทอรี",
             "มอนสเตอร์", "ครีปเปอร์", "สเกเลตัน", "ซอมบี้", "เอนเดอร์แมน", "สปอว์นเนอร์",
+            "วอร์เดน", "พิกลิน", "ชัลเกอร์", "แฟนทอม", "ซิลเวอร์ฟิช", "การ์เดียน",
             "เทเลพอร์ต", "พอร์ทัล", "ซิลค์ทัช", "เอนแชนต์", "ร่ายมนตร์", "อัปเกรด",
             "คูลดาวน์", "คราฟติ้ง", "คราฟต์", "ทูลทิป", "เอฟเฟกต์", "สเตตัส", "สตอเรจ",
             "อาร์เมอร์", "ดาเมจ", "ฟลักซ์", "มานา", "ไอเทม", "บล็อก", "ม็อด", "เควสต์",
@@ -70,6 +74,7 @@ public final class GlossaryManager {
         ALL_PATTERN = compilePattern(ALL_GLOSSARY);
         SELECTIVE_PATTERN = compilePattern(SELECTIVE_GUARD);
         THAI_ATOMIC_PATTERN = compileThaiAtomicPattern();
+        TextLayout.clearWrapCache();
     }
 
     private static Path dictionaryPath() {
@@ -269,40 +274,101 @@ public final class GlossaryManager {
     }
 
     private static void loadBuiltInTerms() {
+        // Keys & proper nouns protected for BOTH AI and Google
+        addSelective("Spacebar", "Spacebar");
+        addSelective("Allthemodium", "ออลเดอะโมเดียม");
+        addSelective("Unobtainium", "อันออบเทเนียม");
+        addSelective("Vibranium", "ไวเบรเนียม");
+        addSelective("Netherite", "เนเธอไรต์");
+        addSelective("Redstone Flux", "เรดสโตนฟลักซ์");
+        addSelective("Forge Energy", "พลังงานฟอร์จ");
+        addSelective("Redstone", "เรดสโตน");
+        addSelective("Glowstone", "โกลว์สโตน");
+        addSelective("Lapis Lazuli", "ลาพิสลาซูลี");
+        addSelective("Obsidian", "ออบซิเดียน");
+        addSelective("Bedrock", "เบดร็อก");
+        addSelective("End Stone", "หินดิเอนด์");
+        addSelective("Electrum", "อิเล็กตรัม");
+        addSelective("Constantan", "คอนสแตนแทน");
+        addSelective("Signalum", "ซิกนาลัม");
+        addSelective("Enderium", "เอนเดอเรียม");
+        addSelective("Manasteel", "มานาสตีล");
+        addSelective("Terrasteel", "เทอร์ราสตีล");
+        addSelective("Elementium", "เอเลเมนเทียม");
+        addSelective("Andesite Alloy", "โลหะผสมแอนดีไซต์");
+        addSelective("Ender Pearl", "ไข่มุกเอนเดอร์");
+        addSelective("Nether Star", "ดาวเนเธอร์");
+        addSelective("Blaze Rod", "แท่งเบลซ");
+        addSelective("Blaze Powder", "ผงเบลซ");
+        addSelective("Overworld", "โอเวอร์เวิลด์");
+        addSelective("The Nether", "เนเธอร์");
+        addSelective("The End", "ดิเอนด์");
+
+        // Minecraft Mobs (prevents Google literal errors like Creeper -> ลดา)
+        addSelective("Wither Skeleton", "วิเธอร์สเกเลตัน");
+        addSelective("Elder Guardian", "เอลเดอร์การ์เดียน");
+        addSelective("Zombified Piglin", "ซอมบี้พิกลิน");
+        addSelective("Piglin Brute", "พิกลินบรูต");
+        addSelective("Ender Dragon", "มังกรเอนเดอร์");
+        addSelective("Magma Cube", "แมกมาคิวบ์");
+        addSelective("Iron Golem", "โกเลมเหล็ก");
+        addSelective("Snow Golem", "โกเลมหิมะ");
+        addSelective("Wandering Trader", "พ่อค้าพเนจร");
+        addSelective("Cave Spider", "แมงมุมถ้ำ");
+        addSelective("Creepers", "ครีปเปอร์");
+        addSelective("Creeper", "ครีปเปอร์");
+        addSelective("Endermen", "เอนเดอร์แมน");
+        addSelective("Enderman", "เอนเดอร์แมน");
+        addSelective("Endermite", "เอนเดอร์ไมต์");
+        addSelective("Silverfish", "ซิลเวอร์ฟิช");
+        addSelective("Shulkers", "ชัลเกอร์");
+        addSelective("Shulker", "ชัลเกอร์");
+        addSelective("Phantoms", "แฟนทอม");
+        addSelective("Phantom", "แฟนทอม");
+        addSelective("Wardens", "วอร์เดน");
+        addSelective("Warden", "วอร์เดน");
+        addSelective("Piglins", "พิกลิน");
+        addSelective("Piglin", "พิกลิน");
+        addSelective("Hoglin", "ฮอกลิน");
+        addSelective("Zoglin", "ซอกลิน");
+        addSelective("Strider", "สไตรเดอร์");
+        addSelective("Blazes", "เบลซ");
+        addSelective("Blaze", "เบลซ");
+        addSelective("Ghasts", "แกสต์");
+        addSelective("Ghast", "แกสต์");
+        addSelective("Slimes", "สไลม์");
+        addSelective("Slime", "สไลม์");
+        addSelective("Pillagers", "พิลลาเจอร์");
+        addSelective("Pillager", "พิลลาเจอร์");
+        addSelective("Vindicator", "วินดิเคเตอร์");
+        addSelective("Evoker", "อีโวเกอร์");
+        addSelective("Ravager", "ราเวเจอร์");
+        addSelective("Allays", "อัลเลย์");
+        addSelective("Allay", "อัลเลย์");
+        addSelective("Axolotl", "แอกโซลอเติล");
+        addSelective("Guardians", "การ์เดียน");
+        addSelective("Guardian", "การ์เดียน");
+        addSelective("Mooshroom", "มูชรูม");
+        addSelective("Sniffer", "สนิฟเฟอร์");
+        addSelective("Creaking", "ครีกกิ้ง");
+
+        // Fixed game stats & action phrases safe for {{ATn}} replacement
+        addSelective("Attack Damage", "พลังโจมตี");
+        addSelective("Attack Speed", "ความเร็วโจมตี");
+        addSelective("Armor Toughness", "ความแกร่งเกราะ");
+        addSelective("Knockback Resistance", "ต้านทานการกระเด็น");
+        addSelective("Silk Touch", "สัมผัสนุ่มนวล");
+        addSelective("Right-click", "คลิกขวา");
+        addSelective("Left-click", "คลิกซ้าย");
+        addSelective("Cooldown", "คูลดาวน์");
+
+        // AI-only hints (words that participate in Thai noun-first reordering or common English)
         addHintOnly("Space", "Space");
-        addHintOnly("Spacebar", "Spacebar");
         addHintOnly("Shift", "Shift");
         addHintOnly("Ctrl", "Ctrl");
         addHintOnly("Alt", "Alt");
-        addHintOnly("Allthemodium", "ออลเดอะโมเดียม");
-        addHintOnly("Unobtainium", "อันออบเทเนียม");
-        addHintOnly("Vibranium", "ไวเบรเนียม");
-        addHintOnly("Netherite", "เนเธอไรต์");
-        addHintOnly("Redstone Flux", "เรดสโตนฟลักซ์");
-        addHintOnly("Forge Energy", "พลังงานฟอร์จ");
-        addHintOnly("Redstone", "เรดสโตน");
-        addHintOnly("Glowstone", "โกลว์สโตน");
-        addHintOnly("Lapis Lazuli", "ลาพิสลาซูลี");
         addHintOnly("Amethyst", "แอเมทิสต์");
-        addHintOnly("Obsidian", "ออบซิเดียน");
-        addHintOnly("Bedrock", "หินเบดร็อก");
-        addHintOnly("End Stone", "หินดิเอนด์");
-        addHintOnly("Electrum", "อิเล็กตรัม");
-        addHintOnly("Constantan", "คอนสแตนแทน");
-        addHintOnly("Signalum", "ซิกนาลัม");
-        addHintOnly("Enderium", "เอนเดอเรียม");
         addHintOnly("Invar", "อินวาร์");
-        addHintOnly("Manasteel", "มานาสตีล");
-        addHintOnly("Terrasteel", "เทอร์ราสตีล");
-        addHintOnly("Elementium", "เอเลเมนเทียม");
-        addHintOnly("Andesite Alloy", "โลหะผสมแอนดีไซต์");
-        addHintOnly("Ender Pearl", "ไข่มุกเอนเดอร์");
-        addHintOnly("Nether Star", "ดาวเนเธอร์");
-        addHintOnly("Blaze Rod", "แท่งเบลซ");
-        addHintOnly("Overworld", "โอเวอร์เวิลด์");
-        addHintOnly("The Nether", "เนเธอร์");
-        addHintOnly("The End", "ดิเอนด์");
-
         addHintOnly("Ingot", "แท่ง");
         addHintOnly("Nugget", "ก้อนย่อย");
         addHintOnly("Dust", "ผง");
@@ -327,16 +393,8 @@ public final class GlossaryManager {
         addHintOnly("Goo", "เมือกกู");
         addHintOnly("Enchantment", "ร่ายมนตร์/เอนแชนต์");
         addHintOnly("Durability", "ความทนทาน");
-        addHintOnly("Attack Damage", "พลังโจมตี");
-        addHintOnly("Attack Speed", "ความเร็วโจมตี");
-        addHintOnly("Armor Toughness", "ความแกร่งเกราะ");
-        addHintOnly("Knockback Resistance", "ต้านทานการกระเด็น");
-        addHintOnly("Silk Touch", "สัมผัสนุ่มนวล");
         addHintOnly("Fortune", "โชคลาภ");
-        addHintOnly("Cooldown", "คูลดาวน์");
         addHintOnly("Sneak", "ย่อง");
-        addHintOnly("Right-click", "คลิกขวา");
-        addHintOnly("Left-click", "คลิกซ้าย");
         addHintOnly("Crafting", "การคราฟต์");
         addHintOnly("Smelting", "การหลอม");
         addHintOnly("Storage", "ที่เก็บของ");

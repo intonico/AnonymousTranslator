@@ -1,3 +1,5 @@
+// --- START OF FILE main/java/org/intonico/anonymoustranslator/RomanNumeralMasker.java ---
+
 package org.intonico.anonymoustranslator;
 
 import java.util.ArrayList;
@@ -19,7 +21,7 @@ public final class RomanNumeralMasker {
                     + "|https?://\\S+"
                     + "|[a-z][a-z0-9_.-]*:[a-z_][a-z0-9_./-]*"
                     + ")"
-                    + "|(?<ROMAN>(?<![A-Za-z0-9_])(?:X{1,3}(?:IX|IV|V?I{1,3})|X{2,3}|I{2,3}|IV|VI{1,3}|IX)(?![A-Za-z0-9_-]))"
+                    + "|(?<ROMAN>(?<![A-Za-z0-9_])(?:X{1,3}(?:IX|IV|VI{0,3}|I{1,3})|X{2,3}|I{2,3}|IV|VI{1,3}|IX)(?![A-Za-z0-9_-]))"
     );
 
     private static final Pattern KEYWORD_ROMAN = Pattern.compile(

@@ -1,12 +1,15 @@
+// --- START OF FILE main/java/org/intonico/anonymoustranslator/ModFilterManager.java ---
+
 package org.intonico.anonymoustranslator;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractCommandBlockEditScreen;
 import net.minecraft.client.gui.screens.inventory.AbstractSignEditScreen;
@@ -20,6 +23,10 @@ import org.intonico.anonymoustranslator.client.HudLayoutEditorScreen;
 import org.intonico.anonymoustranslator.client.LiveEditScreen;
 
 public final class ModFilterManager {
+
+    private record TextInputAccess(boolean isTextInput, Method valueGetter) {}
+
+    private static final ConcurrentHashMap<Class<?>, TextInputAccess> TEXT_INPUT_CACHE = new ConcurrentHashMap<>();
 
     private static volatile Set<String> ignoredNamespaces = Set.of("computercraft", "advancedperipherals");
     private static volatile Set<String> ignoredScreenNames = Set.of();
@@ -178,6 +185,57 @@ public final class ModFilterManager {
         return colon > 0 && isNamespaceIgnored(part.substring(0, colon));
     }
 
+    public static String extractFocusedTextInputValue(Object focusedWidget) {
+        if (focusedWidget == null) {
+            return null;
+        }
+        TextInputAccess access = TEXT_INPUT_CACHE.computeIfAbsent(focusedWidget.getClass(), ModFilterManager::resolveTextInputAccess);
+        if (!access.isTextInput() || access.valueGetter() == null) {
+            return null;
+        }
+        try {
+            Object val = access.valueGetter().invoke(focusedWidget);
+            return (val instanceof String s) ? s : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static TextInputAccess resolveTextInputAccess(Class<?> cls) {
+        boolean looksLikeTextInput = false;
+        for (Class<?> cur = cls; cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+            String fullName = cur.getName();
+            if ("dev.ftb.mods.ftblibrary.ui.TextField".equals(fullName)) {
+                return new TextInputAccess(false, null);
+            }
+            String simple = cur.getSimpleName().toLowerCase(Locale.ROOT);
+            if (simple.contains("textfield")
+                    || simple.contains("textbox")
+                    || simple.contains("searchbox")
+                    || simple.contains("inputbox")
+                    || simple.contains("searchwidget")
+                    || simple.contains("textinput")
+                    || simple.contains("multilineedit")) {
+                looksLikeTextInput = true;
+                break;
+            }
+        }
+        if (!looksLikeTextInput) {
+            return new TextInputAccess(false, null);
+        }
+
+        for (String methodName : new String[]{"getValue", "getText"}) {
+            try {
+                Method m = cls.getMethod(methodName);
+                if (m.getReturnType() == String.class) {
+                    m.setAccessible(true);
+                    return new TextInputAccess(true, m);
+                }
+            } catch (NoSuchMethodException ignored) {}
+        }
+        return new TextInputAccess(false, null);
+    }
+
     public static boolean isCurrentScreenProtected() {
         Minecraft mc = Minecraft.getInstance();
         if (mc == null || mc.screen == null) {
@@ -212,8 +270,7 @@ public final class ModFilterManager {
         if (!AnonymousTranslatorConfig.get().safeScreenProtection) {
             return false;
         }
-        if (screen instanceof ChatScreen
-                || screen instanceof AbstractSignEditScreen
+        if (screen instanceof AbstractSignEditScreen
                 || screen instanceof BookEditScreen
                 || screen instanceof AbstractCommandBlockEditScreen) {
             return true;
@@ -228,7 +285,10 @@ public final class ModFilterManager {
                 || cls.contains(".oc2r.")
                 || cls.contains("tis3d")
                 || cls.contains("codeeditor")
-                || cls.contains("scripteditor");
+                || cls.contains("scripteditor")
+                || cls.contains("guiaddwaypoint")
+                || cls.contains("waypointedit")
+                || cls.contains("guitextinput");
     }
 
     public static boolean shouldRelayoutScreen(Screen screen) {

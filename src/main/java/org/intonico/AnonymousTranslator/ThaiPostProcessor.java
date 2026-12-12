@@ -1,3 +1,5 @@
+// --- START OF FILE main/java/org/intonico/anonymoustranslator/ThaiPostProcessor.java ---
+
 package org.intonico.anonymoustranslator;
 
 import java.util.Locale;
@@ -8,10 +10,16 @@ public final class ThaiPostProcessor {
 
     private static final Pattern SPACE_BEFORE_MAIYAMOK = Pattern.compile("([\\u0E01-\\u0E4E])\\s+ๆ");
     private static final Pattern MISSING_SPACE_AFTER_MAIYAMOK = Pattern.compile("ๆ(?=[\\u0E01-\\u0E4EA-Za-z0-9])");
-    private static final Pattern INNER_OPEN_PAREN_SPACE = Pattern.compile("([(\\[])\\s+");
-    private static final Pattern INNER_CLOSE_PAREN_SPACE = Pattern.compile("\\s+([)\\]])");
+    private static final Pattern INNER_OPEN_PAREN_SPACE = Pattern.compile("([(\\[])\\s+(?!\\s*[)\\]])");
+    private static final Pattern INNER_CLOSE_PAREN_SPACE = Pattern.compile("(?<!^)(?<![(\\[\\s])\\s+([)\\]])");
     private static final Pattern TRAILING_STRAY_PERIOD = Pattern.compile("(?<=[\\u0E01-\\u0E4E]{4,})\\.$");
     private static final Pattern REPETITIVE_LOOP = Pattern.compile("(.{6,30}?)\\1{3,}");
+    private static final Pattern HOLD_KEY_LITERAL = Pattern.compile("(?i)ถือ\\s*(\\[?(?:Shift|Ctrl|Alt)\\]?)\\s*(?:ค้าง)?");
+    private static final Pattern ORIG_HOLD_KEY = Pattern.compile("(?i)\\bhold\\b");
+    private static final Pattern COMPOUND_ITEM_SPACE = Pattern.compile(
+            "(แท่ง|แร่|ผง|แผ่น|เฟือง|ก้อนย่อย|ไข่เกิด|หัว|บล็อก|ถัง|ดาบ|อีเต้อ|ขวาน|พลั่ว|จอบ|ค้อน|ประแจ|หมวกเกราะ|เสื้อเกราะ|กางเกงเกราะ|รองเท้าเกราะ|ไข่มุก|ดาว)"
+                    + " +(?!(?:และ|หรือ|ที่|ใน|ของ|จาก|เพื่อ|เมื่อ|ถ้า|กับ|บน|ใต้|โดย|เป็น|มี|ได้|ไม่|จะ|ให้|นี้|นั้น|หนึ่ง|ๆ))(?=[\\u0E01-\\u0E4E])"
+    );
     private static final Pattern FORMAT_AND_TOKENS = Pattern.compile(
             "§x(?:§[0-9a-fA-F]){6}|§[0-9a-fk-orxKORX]|\\{\\{[^}]+\\}\\}|\\$\\([^)]*\\)"
     );
@@ -28,6 +36,14 @@ public final class ThaiPostProcessor {
         result = MISSING_SPACE_AFTER_MAIYAMOK.matcher(result).replaceAll("ๆ ");
         result = INNER_OPEN_PAREN_SPACE.matcher(result).replaceAll("$1");
         result = INNER_CLOSE_PAREN_SPACE.matcher(result).replaceAll("$1");
+
+        if (original != null && ORIG_HOLD_KEY.matcher(original).find()) {
+            result = HOLD_KEY_LITERAL.matcher(result).replaceAll("กด $1 ค้าง");
+        }
+
+        if (original == null || original.length() <= 64) {
+            result = COMPOUND_ITEM_SPACE.matcher(result).replaceAll("$1");
+        }
 
         if (original != null && !originalEndsWithSentencePunctuation(original)) {
             String trimmed = result.trim();

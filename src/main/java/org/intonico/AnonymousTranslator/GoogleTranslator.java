@@ -1,3 +1,5 @@
+// --- START OF FILE main/java/org/intonico/anonymoustranslator/GoogleTranslator.java ---
+
 package org.intonico.anonymoustranslator;
 
 import com.google.gson.JsonArray;
@@ -13,45 +15,111 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.intonico.anonymoustranslator.client.TranslationStatusHud;
 
 public final class GoogleTranslator {
-    private static final String BATCH_DELIMITER = "\n¶AT¶\n";
-    private static final String DELIMITER_SPLIT_REGEX = "\\R?[ \\t]*¶\\s*(?:AT|TC)\\s*¶[ \\t]*\\R?";
-    private static final int MAX_ENCODED_LENGTH = 2000;
+    private static final String BATCH_DELIMITER = "\n¶0¶\n";
+    private static final String DELIMITER_SPLIT_REGEX = "\\R?[ \\t]*¶\\s*(?:0|AT|TC)\\s*¶[ \\t]*\\R?";
+    private static final int MAX_POST_ENCODED_LENGTH = 4200;
+    private static final int MAX_CHUNK_ENCODED_LENGTH = 3800;
+    private static final int ENDPOINT_COUNT = 3;
+
     private static final HttpClient CLIENT = HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_2)
             .connectTimeout(Duration.ofSeconds(4L))
             .followRedirects(HttpClient.Redirect.NEVER)
             .build();
 
-    private static volatile long backoffUntilMs = 0L;
-    private static volatile int preferredUrlIndex = 0;
-    private static final AtomicInteger CONSECUTIVE_RATE_LIMITS = new AtomicInteger(0);
+    private static final Object COOLDOWN_LOCK = new Object();
+    private static final long[] ENDPOINT_COOLDOWN_UNTIL = new long[ENDPOINT_COUNT];
+    private static final int[] ENDPOINT_RATE_HITS = new int[ENDPOINT_COUNT];
 
     private GoogleTranslator() {}
 
     public static boolean isBackingOff() {
-        return System.currentTimeMillis() < backoffUntilMs;
+        long now = System.currentTimeMillis();
+        synchronized (COOLDOWN_LOCK) {
+            for (int i = 0; i < ENDPOINT_COUNT; i++) {
+                if (now >= ENDPOINT_COOLDOWN_UNTIL[i]) {
+                    return false;
+                }
+            }
+            return true;
+        }
     }
 
     public static long getBackoffRemainingMs() {
-        return Math.max(0L, backoffUntilMs - System.currentTimeMillis());
+        long now = System.currentTimeMillis();
+        long minRemaining = Long.MAX_VALUE;
+        synchronized (COOLDOWN_LOCK) {
+            for (int i = 0; i < ENDPOINT_COUNT; i++) {
+                long rem = ENDPOINT_COOLDOWN_UNTIL[i] - now;
+                if (rem <= 0L) {
+                    return 0L;
+                }
+                if (rem < minRemaining) {
+                    minRemaining = rem;
+                }
+            }
+        }
+        return (minRemaining == Long.MAX_VALUE) ? 0L : minRemaining;
     }
 
     public static void clearBackoff() {
-        backoffUntilMs = 0L;
-        CONSECUTIVE_RATE_LIMITS.set(0);
+        synchronized (COOLDOWN_LOCK) {
+            for (int i = 0; i < ENDPOINT_COUNT; i++) {
+                ENDPOINT_COOLDOWN_UNTIL[i] = 0L;
+                ENDPOINT_RATE_HITS[i] = 0;
+            }
+        }
     }
 
-    private static void triggerBackoff(String reason) {
-        int hits = CONSECUTIVE_RATE_LIMITS.incrementAndGet();
-        int seconds = Math.min(180, 30 * (1 << Math.min(2, hits - 1)));
-        backoffUntilMs = System.currentTimeMillis() + (seconds * 1000L);
-        TranslationStatusHud.reportWarning("Google พัก " + seconds + " วิ (" + reason + ")");
-        AnonymousTranslator.LOGGER.warn("[{}] Google Translate ถูกจำกัดอัตรา ({}) -> พัก {} วินาที",
-                AnonymousTranslator.DISPLAY_NAME, reason, seconds);
+    private static boolean isEndpointOnCooldown(int idx) {
+        synchronized (COOLDOWN_LOCK) {
+            return System.currentTimeMillis() < ENDPOINT_COOLDOWN_UNTIL[idx];
+        }
+    }
+
+    private static void recordEndpointSuccess(int idx) {
+        synchronized (COOLDOWN_LOCK) {
+            ENDPOINT_RATE_HITS[idx] = 0;
+            ENDPOINT_COOLDOWN_UNTIL[idx] = 0L;
+        }
+    }
+
+    private static void triggerEndpointCooldown(int idx, String reason) {
+        long now = System.currentTimeMillis();
+        boolean allCooling;
+        long minRemainingSec;
+        int seconds;
+        synchronized (COOLDOWN_LOCK) {
+            int hits = ++ENDPOINT_RATE_HITS[idx];
+            seconds = Math.min(180, 30 * (1 << Math.min(2, hits - 1)));
+            ENDPOINT_COOLDOWN_UNTIL[idx] = now + (seconds * 1000L);
+
+            allCooling = true;
+            long minRem = Long.MAX_VALUE;
+            for (int i = 0; i < ENDPOINT_COUNT; i++) {
+                long rem = ENDPOINT_COOLDOWN_UNTIL[i] - now;
+                if (rem <= 0L) {
+                    allCooling = false;
+                    break;
+                }
+                if (rem < minRem) {
+                    minRem = rem;
+                }
+            }
+            minRemainingSec = (minRem == Long.MAX_VALUE) ? seconds : Math.max(1L, (minRem + 999L) / 1000L);
+        }
+
+        if (allCooling) {
+            TranslationStatusHud.reportWarning("Google พัก " + minRemainingSec + " วิ (" + reason + ")");
+            AnonymousTranslator.LOGGER.warn("[{}] Google Translate ทุก Endpoint ถูกจำกัดอัตรา ({}) -> พัก {} วินาที",
+                    AnonymousTranslator.DISPLAY_NAME, reason, minRemainingSec);
+        } else {
+            AnonymousTranslator.LOGGER.debug("[{}] Google Endpoint #{} พัก {} วิ ({}) -> สลับไปตัวสำรองทันที",
+                    AnonymousTranslator.DISPLAY_NAME, idx, seconds, reason);
+        }
     }
 
     public static List<String> translateBatch(List<String> texts, String targetLang) {
@@ -59,26 +127,38 @@ public final class GoogleTranslator {
         if (isBackingOff()) return texts;
         if (texts.size() == 1) return List.of(translate(texts.get(0), targetLang));
 
-        String joined = String.join(BATCH_DELIMITER, texts);
-        String translated = (encodedLength(joined) > 1800) ? null : translate(joined, targetLang);
-        if (translated == null || isBackingOff()) {
-            return splitBatch(texts, targetLang);
+        List<PlaceholderGuard.EdgeFormatting> edges = new ArrayList<>(texts.size());
+        List<PlaceholderGuard.Result> guarded = new ArrayList<>(texts.size());
+        List<String> guardedTexts = new ArrayList<>(texts.size());
+        for (String text : texts) {
+            PlaceholderGuard.EdgeFormatting edge = PlaceholderGuard.extractEdgeFormatting(text);
+            edges.add(edge);
+            PlaceholderGuard.Result g = PlaceholderGuard.protect(edge.core(), targetLang);
+            guarded.add(g);
+            guardedTexts.add(g.text());
         }
 
-        String[] parts = translated.split(DELIMITER_SPLIT_REGEX, -1);
-        if (parts.length == texts.size()) {
-            List<String> result = new ArrayList<>(parts.length);
-            for (int i = 0; i < parts.length; i++) {
-                String part = parts[i];
-                result.add(part.isBlank() ? texts.get(i) : part);
-            }
-            return result;
+        List<String> translated = translateBatchPreGuarded(guardedTexts, targetLang);
+        if (translated == null) {
+            return texts;
         }
-        return splitBatch(texts, targetLang);
+
+        List<String> out = new ArrayList<>(texts.size());
+        for (int i = 0; i < texts.size(); i++) {
+            String rawOut = (i < translated.size()) ? translated.get(i) : null;
+            if (rawOut == null || rawOut.isBlank()) {
+                out.add(texts.get(i));
+            } else {
+                String restored = PlaceholderGuard.restore(rawOut, guarded.get(i).tokens());
+                PlaceholderGuard.EdgeFormatting edge = edges.get(i);
+                out.add(edge.prefix() + restored + edge.suffix());
+            }
+        }
+        return out;
     }
 
     public static List<String> translateBatchPreGuarded(List<String> protectedTexts, String targetLang) {
-        if (protectedTexts == null || protectedTexts.isEmpty() || isBackingOff()) {
+        if (protectedTexts == null || protectedTexts.isEmpty() || targetLang == null || targetLang.isBlank() || isBackingOff()) {
             return null;
         }
         if (protectedTexts.size() == 1) {
@@ -86,12 +166,24 @@ public final class GoogleTranslator {
             return (single == null) ? null : List.of(single);
         }
 
+        String sourceLang = resolveSourceLang(protectedTexts);
+
+        if (!isEndpointOnCooldown(0) && totalMultiQEncodedLength(protectedTexts) <= MAX_POST_ENCODED_LENGTH) {
+            List<String> multiRes = postClients5Multi(protectedTexts, sourceLang, targetLang);
+            if (multiRes != null) {
+                return multiRes;
+            }
+            if (isBackingOff()) {
+                return null;
+            }
+        }
+
         String joined = String.join(BATCH_DELIMITER, protectedTexts);
-        if (encodedLength(joined) > 1800) {
+        if (encodedLength(joined) > MAX_POST_ENCODED_LENGTH) {
             return splitBatchPreGuarded(protectedTexts, targetLang);
         }
 
-        String translated = translatePreGuardedOrNull(joined, targetLang);
+        String translated = postGtxEndpoints(joined, sourceLang, targetLang);
         if (translated == null) {
             if (isBackingOff()) return null;
             return splitBatchPreGuarded(protectedTexts, targetLang);
@@ -114,25 +206,6 @@ public final class GoogleTranslator {
         return splitBatchPreGuarded(protectedTexts, targetLang);
     }
 
-    private static List<String> splitBatch(List<String> texts, String targetLang) {
-        if (isBackingOff()) return texts;
-        if (texts.size() == 1) return List.of(translate(texts.get(0), targetLang));
-        int mid = texts.size() / 2;
-        List<String> left = translateBatch(texts.subList(0, mid), targetLang);
-        if (isBackingOff()) {
-            List<String> partial = new ArrayList<>(texts.size());
-            partial.addAll(left);
-            partial.addAll(texts.subList(mid, texts.size()));
-            return partial;
-        }
-        pauseQuietly(75L);
-        List<String> right = translateBatch(texts.subList(mid, texts.size()), targetLang);
-        List<String> result = new ArrayList<>(texts.size());
-        result.addAll(left);
-        result.addAll(right);
-        return result;
-    }
-
     private static List<String> splitBatchPreGuarded(List<String> protectedTexts, String targetLang) {
         if (isBackingOff()) return null;
         if (protectedTexts.size() == 1) {
@@ -144,7 +217,7 @@ public final class GoogleTranslator {
         if (isBackingOff()) {
             return mergeSplitResults(leftRes, null, mid, protectedTexts.size() - mid);
         }
-        pauseQuietly(75L);
+        pauseQuietly(60L);
         List<String> rightRes = translateBatchPreGuarded(protectedTexts.subList(mid, protectedTexts.size()), targetLang);
         return mergeSplitResults(leftRes, rightRes, mid, protectedTexts.size() - mid);
     }
@@ -172,26 +245,30 @@ public final class GoogleTranslator {
             return text;
         }
 
-        PlaceholderGuard.Result guarded = PlaceholderGuard.protect(text, targetLang);
+        PlaceholderGuard.EdgeFormatting edge = PlaceholderGuard.extractEdgeFormatting(text);
+        if (edge.core().isBlank()) return text;
+
+        PlaceholderGuard.Result guarded = PlaceholderGuard.protect(edge.core(), targetLang);
         if (guarded.text().isBlank()) return text;
 
         String translated = translatePreGuardedOrNull(guarded.text(), targetLang);
         if (translated == null || translated.isBlank()) return text;
-        return PlaceholderGuard.preserveEdgeSpaces(text, PlaceholderGuard.restore(translated, guarded.tokens()));
+        String restored = PlaceholderGuard.restore(translated, guarded.tokens());
+        return edge.prefix() + restored + edge.suffix();
     }
 
     private static String translatePreGuardedOrNull(String guardedText, String targetLang) {
         if (guardedText == null || guardedText.isBlank() || targetLang == null || targetLang.isBlank() || isBackingOff()) {
             return null;
         }
-        String translated = (guardedText.length() > 500 || encodedLength(guardedText) > MAX_ENCODED_LENGTH)
+        String translated = (guardedText.length() > 1200 || encodedLength(guardedText) > MAX_POST_ENCODED_LENGTH)
                 ? translateChunked(guardedText, targetLang)
                 : translateSingleOrNull(guardedText, targetLang);
         return (translated == null || translated.isBlank()) ? null : translated;
     }
 
     private static String translateChunked(String text, String targetLang) {
-        List<String> chunks = splitForUrlLimit(text);
+        List<String> chunks = splitForPostLimit(text);
         if (chunks.size() <= 1) {
             return chunks.isEmpty() ? null : translateSingleOrNull(chunks.get(0), targetLang);
         }
@@ -202,7 +279,7 @@ public final class GoogleTranslator {
                 return null;
             }
             if (i > 0) {
-                pauseQuietly(60L);
+                pauseQuietly(50L);
             }
             String part = translateSingleOrNull(chunks.get(i), targetLang);
             if (part == null) {
@@ -213,17 +290,17 @@ public final class GoogleTranslator {
         return result.toString();
     }
 
-    private static List<String> splitForUrlLimit(String text) {
+    private static List<String> splitForPostLimit(String text) {
         List<String> chunks = new ArrayList<>();
         StringBuilder current = new StringBuilder();
         String[] parts = text.split("(?<=[.!?\\n])");
         for (String part : parts) {
             if (!part.isEmpty()) {
-                if (encodedLength(current + part) > 1700 && current.length() > 0) {
+                if (encodedLength(current + part) > MAX_CHUNK_ENCODED_LENGTH && current.length() > 0) {
                     chunks.add(current.toString());
                     current.setLength(0);
                 }
-                if (encodedLength(part) > 1700) {
+                if (encodedLength(part) > MAX_CHUNK_ENCODED_LENGTH) {
                     if (current.length() > 0) {
                         chunks.add(current.toString());
                         current.setLength(0);
@@ -242,8 +319,8 @@ public final class GoogleTranslator {
         List<String> chunks = new ArrayList<>();
         int index = 0;
         while (index < text.length()) {
-            int end = Math.min(text.length(), index + 380);
-            while (end > index + 1 && encodedLength(text.substring(index, end)) > 1700) {
+            int end = Math.min(text.length(), index + 900);
+            while (end > index + 1 && encodedLength(text.substring(index, end)) > MAX_CHUNK_ENCODED_LENGTH) {
                 end = index + Math.max(1, ((end - index) * 3) / 4);
             }
             if (end < text.length()) {
@@ -265,68 +342,199 @@ public final class GoogleTranslator {
         return chunks;
     }
 
+    private static String resolveSourceLang(List<String> texts) {
+        if (!AnonymousTranslatorConfig.get().autoDetectSourceLanguage) {
+            return "en";
+        }
+        for (String text : texts) {
+            if (text == null || text.isEmpty()) continue;
+            for (int i = 0; i < text.length(); ) {
+                int cp = text.codePointAt(i);
+                if (cp > 0x007F && Character.isLetter(cp) && !IconPreserver.isIconGlyph(cp)) {
+                    return "auto";
+                }
+                i += Character.charCount(cp);
+            }
+        }
+        return "en";
+    }
+
+    private static int totalMultiQEncodedLength(List<String> texts) {
+        int total = 0;
+        for (String t : texts) {
+            total += 2 + encodedLength(t);
+        }
+        return total;
+    }
+
     private static int encodedLength(String text) {
         return URLEncoder.encode(text, StandardCharsets.UTF_8).length();
     }
 
     private static String translateSingleOrNull(String text, String targetLang) {
         if (isBackingOff()) return null;
-        try {
-            String encodedText = URLEncoder.encode(text, StandardCharsets.UTF_8);
-            if (encodedText.length() > MAX_ENCODED_LENGTH) return null;
+        String sourceLang = resolveSourceLang(List.of(text));
 
-            String encodedLang = URLEncoder.encode(targetLang, StandardCharsets.UTF_8);
-            String sourceLang = AnonymousTranslatorConfig.get().autoDetectSourceLanguage ? "auto" : "en";
-
-            String[] urlPool = {
-                    "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=" + sourceLang + "&tl=" + encodedLang + "&q=" + encodedText,
-                    "https://translate.googleapis.com/translate_a/single?client=gtx&sl=" + sourceLang + "&tl=" + encodedLang + "&dt=t&q=" + encodedText
-            };
-
-            int first = preferredUrlIndex;
-            String rateLimitReason = null;
-            for (int attempt = 0; attempt < urlPool.length; attempt++) {
-                int idx = (first + attempt) % urlPool.length;
-                String url = urlPool[idx];
-                try {
-                    HttpRequest request = HttpRequest.newBuilder()
-                            .uri(URI.create(url))
-                            .timeout(Duration.ofSeconds(6L))
-                            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
-                            .header("Accept", "*/*")
-                            .GET()
-                            .build();
-
-                    HttpResponse<String> response = CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
-                    int status = response.statusCode();
-                    String body = response.body();
-
-                    if (status == 429 || status == 403 || status == 503) {
-                        rateLimitReason = "HTTP " + status;
-                        continue;
-                    }
-                    if (body != null && body.trim().startsWith("<")) {
-                        rateLimitReason = "CAPTCHA/HTML";
-                        continue;
-                    }
-                    if (status == 200) {
-                        String translated = parseTranslation(body);
-                        if (translated != null && !translated.isBlank()) {
-                            CONSECUTIVE_RATE_LIMITS.set(0);
-                            preferredUrlIndex = idx;
-                            return translated;
-                        }
-                    }
-                } catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
-                    return null;
-                } catch (Exception ignored) {}
+        if (!isEndpointOnCooldown(0)) {
+            List<String> res = postClients5Multi(List.of(text), sourceLang, targetLang);
+            if (res != null && !res.isEmpty() && res.get(0) != null && !res.get(0).isBlank()) {
+                return res.get(0);
             }
-            if (rateLimitReason != null) {
-                triggerBackoff(rateLimitReason);
+        }
+        return postGtxEndpoints(text, sourceLang, targetLang);
+    }
+
+    private static List<String> postClients5Multi(List<String> texts, String sourceLang, String targetLang) {
+        if (isEndpointOnCooldown(0) || texts == null || texts.isEmpty()) {
+            return null;
+        }
+        try {
+            String encodedSl = URLEncoder.encode(sourceLang, StandardCharsets.UTF_8);
+            String encodedTl = URLEncoder.encode(targetLang, StandardCharsets.UTF_8);
+            String url = "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=" + encodedSl + "&tl=" + encodedTl;
+
+            StringBuilder formBody = new StringBuilder(texts.size() * 64);
+            for (int i = 0; i < texts.size(); i++) {
+                if (i > 0) formBody.append('&');
+                formBody.append("q=").append(URLEncoder.encode(texts.get(i), StandardCharsets.UTF_8));
+            }
+
+            HttpResponse<String> response = sendPost(url, formBody.toString());
+            int status = response.statusCode();
+            String body = response.body();
+
+            if (status == 429 || status == 403 || status == 503) {
+                triggerEndpointCooldown(0, "HTTP " + status);
+                return null;
+            }
+            if (body != null && body.trim().startsWith("<")) {
+                triggerEndpointCooldown(0, "CAPTCHA/HTML");
+                return null;
+            }
+            if (status == 200) {
+                List<String> parsed = parseClients5Response(body, texts.size());
+                if (parsed != null) {
+                    recordEndpointSuccess(0);
+                    return parsed;
+                }
             }
             return null;
-        } catch (Exception e) {
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static String postGtxEndpoints(String text, String sourceLang, String targetLang) {
+        String encodedSl = URLEncoder.encode(sourceLang, StandardCharsets.UTF_8);
+        String encodedTl = URLEncoder.encode(targetLang, StandardCharsets.UTF_8);
+        String bodyStr = "q=" + URLEncoder.encode(text, StandardCharsets.UTF_8);
+
+        String[] gtxUrls = {
+                "https://translate.googleapis.com/translate_a/single?client=gtx&sl=" + encodedSl + "&tl=" + encodedTl + "&dt=t",
+                "https://translate.google.com/translate_a/single?client=gtx&sl=" + encodedSl + "&tl=" + encodedTl + "&dt=t"
+        };
+
+        for (int k = 0; k < gtxUrls.length; k++) {
+            int endpointIdx = k + 1;
+            if (isEndpointOnCooldown(endpointIdx)) {
+                continue;
+            }
+            try {
+                HttpResponse<String> response = sendPost(gtxUrls[k], bodyStr);
+                int status = response.statusCode();
+                String body = response.body();
+
+                if (status == 429 || status == 403 || status == 503) {
+                    triggerEndpointCooldown(endpointIdx, "HTTP " + status);
+                    continue;
+                }
+                if (body != null && body.trim().startsWith("<")) {
+                    triggerEndpointCooldown(endpointIdx, "CAPTCHA/HTML");
+                    continue;
+                }
+                if (status == 200) {
+                    String translated = parseTranslation(body);
+                    if (translated != null && !translated.isBlank()) {
+                        recordEndpointSuccess(endpointIdx);
+                        return translated;
+                    }
+                }
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return null;
+            } catch (Exception ignored) {}
+        }
+        return null;
+    }
+
+    private static HttpResponse<String> sendPost(String url, String formBody) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(url))
+                .timeout(Duration.ofSeconds(6L))
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+                .header("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+                .header("Accept", "*/*")
+                .POST(HttpRequest.BodyPublishers.ofString(formBody, StandardCharsets.UTF_8))
+                .build();
+        return CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static List<String> parseClients5Response(String body, int expectedCount) {
+        if (body == null || body.isBlank() || body.trim().startsWith("<")) {
+            return null;
+        }
+        try {
+            JsonElement root = JsonParser.parseString(body);
+            if (!root.isJsonArray()) return null;
+            JsonArray arr = root.getAsJsonArray();
+            if (arr.isEmpty()) return null;
+
+            if (expectedCount == 1 && arr.size() > 1 && arr.get(0).isJsonPrimitive()) {
+                StringBuilder joined = new StringBuilder();
+                for (JsonElement el : arr) {
+                    if (el.isJsonPrimitive()) joined.append(el.getAsString());
+                }
+                String s = joined.toString();
+                return s.isBlank() ? null : List.of(s);
+            }
+
+            if (arr.size() != expectedCount) {
+                return null;
+            }
+
+            List<String> out = new ArrayList<>(expectedCount);
+            boolean anyHit = false;
+            for (JsonElement el : arr) {
+                if (el.isJsonPrimitive()) {
+                    String val = el.getAsString();
+                    if (val != null && !val.isBlank()) {
+                        out.add(val);
+                        anyHit = true;
+                    } else {
+                        out.add(null);
+                    }
+                } else if (el.isJsonArray()) {
+                    JsonArray inner = el.getAsJsonArray();
+                    if (!inner.isEmpty() && inner.get(0).isJsonPrimitive()) {
+                        String val = inner.get(0).getAsString();
+                        if (val != null && !val.isBlank()) {
+                            out.add(val);
+                            anyHit = true;
+                        } else {
+                            out.add(null);
+                        }
+                    } else {
+                        return null;
+                    }
+                } else {
+                    return null;
+                }
+            }
+            return anyHit ? out : null;
+        } catch (Exception ignored) {
             return null;
         }
     }

@@ -1,3 +1,5 @@
+// --- START OF FILE main/java/org/intonico/anonymoustranslator/client/TextLayout.java ---
+
 package org.intonico.anonymoustranslator.client;
 
 import com.google.common.collect.MapMaker;
@@ -9,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -27,8 +30,8 @@ public final class TextLayout {
     public static final int DEFAULT_TOOLTIP_MAX_WIDTH = 200;
 
     private static final Pattern ATOMIC_UNIT_OR_COMBO = Pattern.compile(
-            "[+-]?(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?\\s?(?:[kMGT]?(?:FE|RF|EU|AE|mB|CF|IF|J|B)(?:/[tsp])?|[uµ]I/t|TPS|FPS|MSPT|XP|HP|MP|LV|Lv|ticks?|ms|s|m|h|x|%)"
-                    + "|\\b(?:[kMGT]?(?:FE|RF|mB)/[tsp]|EU/[tp]|AE/t|CF/t|IF/t|[uµ]I/t)\\b"
+            "[+-]?(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?\\s?(?:[kMGT]?(?:FE|RF|EU|AE|mB|CF|IF|SU|kJ|MJ|GJ|kW|MW|GW|HU|KU|LU|J|B)(?:/[tsp])?|[uµ]I/t|TPS|FPS|MSPT|RPM|DPS|HPS|XP|HP|MP|LV|Lv|blocks?/s|m/s|km/h|ticks?|ms|s|m|h|x|%)"
+                    + "|\\b(?:[kMGT]?(?:FE|RF|SU|mB|B)/[tsp]|EU/[tp]|AE/t|CF/t|IF/t|[uµ]I/t)\\b"
                     + "|[A-Za-z0-9_]+(?:[+/\\-][A-Za-z0-9_]+)+"
     );
 
@@ -151,6 +154,81 @@ public final class TextLayout {
             out.add(seq);
         }
         return out;
+    }
+
+    public static List<FormattedText> splitFormattedTextThai(FormattedText text, Style baseStyle, int maxWidth) {
+        Minecraft mc = Minecraft.getInstance();
+        if (text == null || maxWidth <= 8 || mc == null || mc.font == null || !mc.isSameThread()) {
+            return null;
+        }
+        TranslationManager.pushSkipLiterals();
+        String plain;
+        try {
+            plain = text.getString();
+        } finally {
+            TranslationManager.popSkipLiterals();
+        }
+        if (!containsThai(plain)) {
+            return null;
+        }
+
+        Style safeBase = (baseStyle == null) ? Style.EMPTY : baseStyle;
+        Component asComp;
+        if (text instanceof Component c && Style.EMPTY.equals(safeBase)) {
+            asComp = c;
+        } else {
+            List<ComponentTranslator.StyledSpan> spans = extractSpansWithBase(text, safeBase);
+            if (spans.isEmpty()) {
+                asComp = Component.literal(plain).setStyle(safeBase);
+            } else if (spans.size() == 1) {
+                asComp = Component.literal(spans.get(0).text()).setStyle(spans.get(0).style());
+            } else {
+                MutableComponent root = Component.empty();
+                for (ComponentTranslator.StyledSpan span : spans) {
+                    root.append(Component.literal(span.text()).setStyle(span.style()));
+                }
+                asComp = root;
+            }
+            if (text instanceof Component c && isPreserved(c)) {
+                markPreserved(asComp);
+            }
+        }
+
+        List<Component> wrapped = wrapTexts(List.of(asComp), maxWidth);
+        return new ArrayList<>(wrapped);
+    }
+
+    private static List<ComponentTranslator.StyledSpan> extractSpansWithBase(FormattedText text, Style baseStyle) {
+        if (Style.EMPTY.equals(baseStyle)) {
+            return ComponentTranslator.extractIndexedSpans(text);
+        }
+        List<ComponentTranslator.StyledSpan> spans = new ArrayList<>();
+        int[] offset = { 0 };
+        TranslationManager.pushSkipLiterals();
+        try {
+            text.visit((style, chunk) -> {
+                if (chunk != null && !chunk.isEmpty()) {
+                    Style safeStyle = (style == null) ? baseStyle : style;
+                    if (!spans.isEmpty()) {
+                        int lastIdx = spans.size() - 1;
+                        ComponentTranslator.StyledSpan prev = spans.get(lastIdx);
+                        if (prev.style().equals(safeStyle)) {
+                            String merged = prev.text() + chunk;
+                            spans.set(lastIdx, new ComponentTranslator.StyledSpan(prev.start(), prev.start() + merged.length(), safeStyle, merged));
+                            offset[0] += chunk.length();
+                            return Optional.empty();
+                        }
+                    }
+                    int start = offset[0];
+                    spans.add(new ComponentTranslator.StyledSpan(start, start + chunk.length(), safeStyle, chunk));
+                    offset[0] += chunk.length();
+                }
+                return Optional.empty();
+            }, baseStyle);
+        } finally {
+            TranslationManager.popSkipLiterals();
+        }
+        return spans;
     }
 
     public static List<FormattedCharSequence> splitComponentThai(FormattedText text, Font font, int maxWidth) {
@@ -727,6 +805,7 @@ public final class TextLayout {
 
         StringBuilder result = new StringBuilder();
         StringBuilder currentLine = new StringBuilder();
+        String pendingPrefix = "";
 
         int start = boundary.first();
         while (start != BreakIterator.DONE) {
@@ -742,20 +821,33 @@ public final class TextLayout {
                     result.append('\n');
                 }
                 result.append(currentLine);
-                String prefix = extractActiveLegacyPrefix(currentLine.toString(), currentLine.length());
+                pendingPrefix = extractActiveLegacyPrefix(currentLine.toString(), currentLine.length());
                 currentLine.setLength(0);
-                if (word.startsWith(" ")) {
-                    word = word.stripLeading();
-                }
-                if (!prefix.isEmpty() && !word.startsWith("§")) {
-                    currentLine.append(prefix);
+                word = stripLeadingSpaces(word);
+                if (word.isEmpty()) {
+                    start = end;
+                    continue;
                 }
             }
-            currentLine.append(word);
+
+            if (currentLine.length() == 0) {
+                String piece = (!pendingPrefix.isEmpty() && !word.startsWith("§"))
+                        ? (pendingPrefix + word)
+                        : word;
+                pendingPrefix = "";
+
+                if (font.width(piece) > maxWidth) {
+                    appendOversizedStringPiece(piece, font, maxWidth, result, currentLine);
+                } else {
+                    currentLine.append(piece);
+                }
+            } else {
+                currentLine.append(word);
+            }
             start = end;
         }
 
-        if (currentLine.length() > 0) {
+        if (currentLine.length() > 0 && (hasVisibleContent(currentLine.toString()) || result.length() == 0)) {
             if (result.length() > 0) {
                 result.append('\n');
             }
@@ -763,6 +855,66 @@ public final class TextLayout {
         }
 
         return result.toString();
+    }
+
+    private static void appendOversizedStringPiece(
+            String piece, Font font, int maxWidth, StringBuilder result, StringBuilder currentLine
+    ) {
+        String chunkPrefix = "";
+        int gStart = 0;
+        int gEnd = 0;
+        int pos = 0;
+        while (pos < piece.length()) {
+            int nextPos = nextGraphemeEnd(piece, pos, piece.length());
+            String candidateChunk = chunkPrefix + piece.substring(gStart, nextPos);
+            if (font.width(candidateChunk) > maxWidth && gEnd > gStart) {
+                String flushed = chunkPrefix + piece.substring(gStart, gEnd);
+                if (hasVisibleContent(flushed)) {
+                    if (result.length() > 0) {
+                        result.append('\n');
+                    }
+                    result.append(flushed);
+                }
+                chunkPrefix = extractActiveLegacyPrefix(flushed, flushed.length());
+                gStart = pos;
+                gEnd = nextPos;
+            } else {
+                gEnd = nextPos;
+            }
+            pos = nextPos;
+        }
+        if (gEnd > gStart) {
+            String tail = piece.substring(gStart, gEnd);
+            if (!chunkPrefix.isEmpty() && !tail.startsWith("§")) {
+                currentLine.append(chunkPrefix);
+            }
+            currentLine.append(tail);
+        }
+    }
+
+    private static String stripLeadingSpaces(String s) {
+        int i = 0;
+        while (i < s.length() && s.charAt(i) == ' ') {
+            i++;
+        }
+        return (i == 0) ? s : s.substring(i);
+    }
+
+    private static boolean hasVisibleContent(String s) {
+        if (s == null || s.isEmpty()) return false;
+        int len = s.length();
+        for (int i = 0; i < len; ) {
+            char c = s.charAt(i);
+            if (c == '§' && i + 1 < len) {
+                i += formatCodeLength(s, i);
+                continue;
+            }
+            if (!Character.isWhitespace(c)) {
+                return true;
+            }
+            i++;
+        }
+        return false;
     }
 
     public static int measure(String text) {

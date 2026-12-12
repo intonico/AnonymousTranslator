@@ -1,3 +1,5 @@
+// --- START OF FILE main/java/org/intonico/anonymoustranslator/mixin/client/compat/PatchouliBookTextParserMixin.java ---
+
 package org.intonico.anonymoustranslator.mixin.client.compat;
 
 import java.lang.reflect.Field;
@@ -203,7 +205,6 @@ public class PatchouliBookTextParserMixin {
         int mIdx = 0;
         int vIdx = 0;
         int wIdx = 0;
-        boolean justWrapped = false;
 
         while (wIdx < wrapped.length()) {
             char wc = wrapped.charAt(wIdx);
@@ -213,18 +214,16 @@ public class PatchouliBookTextParserMixin {
                 }
                 out.append("$(br)");
                 wIdx++;
-                justWrapped = true;
                 while (vIdx < visible.length() && visible.charAt(vIdx) == ' '
                         && (wIdx >= wrapped.length() || wrapped.charAt(wIdx) != ' ')) {
                     vIdx++;
                 }
-            } else if (justWrapped && wc == '§' && wIdx + 1 < wrapped.length()
-                    && (vIdx >= visible.length() || visible.charAt(vIdx) != '§')) {
-                int len = anonymoustranslator$legacyCodeLen(wrapped, wIdx);
-                out.append(wrapped, wIdx, wIdx + len);
-                wIdx += len;
+                int synthLen = anonymoustranslator$detectSyntheticPrefixLen(wrapped, wIdx, visible, vIdx);
+                if (synthLen > 0) {
+                    out.append(wrapped, wIdx, wIdx + synthLen);
+                    wIdx += synthLen;
+                }
             } else {
-                justWrapped = false;
                 while (mIdx < macroCount && macroPositions.get(mIdx) <= vIdx) {
                     out.append(macroRaws.get(mIdx++));
                 }
@@ -240,6 +239,30 @@ public class PatchouliBookTextParserMixin {
             out.append(macroRaws.get(mIdx++));
         }
         return out.toString();
+    }
+
+    @Unique
+    private static int anonymoustranslator$detectSyntheticPrefixLen(String wrapped, int wIdx, String visible, int vIdx) {
+        int lineEnd = wrapped.indexOf('\n', wIdx);
+        if (lineEnd < 0) {
+            lineEnd = wrapped.length();
+        }
+        int scan = wIdx;
+        while (scan < lineEnd) {
+            int remLen = lineEnd - scan;
+            if (vIdx + remLen <= visible.length() && wrapped.regionMatches(scan, visible, vIdx, remLen)) {
+                return scan - wIdx;
+            }
+            if (wrapped.charAt(scan) == '§' && scan + 1 < lineEnd) {
+                int codeLen = anonymoustranslator$legacyCodeLen(wrapped, scan);
+                if (scan + codeLen <= lineEnd) {
+                    scan += codeLen;
+                    continue;
+                }
+            }
+            break;
+        }
+        return 0;
     }
 
     @Unique
