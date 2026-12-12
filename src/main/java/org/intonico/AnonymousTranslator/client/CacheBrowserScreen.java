@@ -15,6 +15,7 @@ import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import org.intonico.anonymoustranslator.DynamicNumberMasker;
+import org.intonico.anonymoustranslator.IconPreserver;
 import org.intonico.anonymoustranslator.PlaceholderGuard;
 import org.intonico.anonymoustranslator.TranslationManager;
 
@@ -24,6 +25,7 @@ public class CacheBrowserScreen extends Screen {
 
     private final Screen parent;
     private final ModWindowController window = new ModWindowController(UiLayoutManager.WIN_BROWSER, 336, 246, 286, 178);
+    private final ModWindowController.ScrollbarState scrollbar = new ModWindowController.ScrollbarState();
 
     private List<TranslationManager.CacheBrowserEntry> allEntries = List.of();
     private List<TranslationManager.CacheBrowserEntry> filtered = List.of();
@@ -39,8 +41,15 @@ public class CacheBrowserScreen extends Screen {
     private int maxListScroll = 0;
     private int previewReplaceCount = 0;
 
+    private boolean listDragging = false;
+    private boolean listDragMoved = false;
+    private int listDragStartY = 0;
+    private int listDragStartScroll = 0;
+    private int pendingClickIndex = -1;
+
     private String searchDraft = "";
     private String editDraft = "";
+    private boolean hasEditDraft = false;
     private String findDraft = "";
     private String replaceDraft = "";
     private String statusText = "";
@@ -80,6 +89,13 @@ public class CacheBrowserScreen extends Screen {
 
     private int listTop() { return this.window.y() + 43; }
     private int listBottom() { return this.window.y() + this.window.height() - 86; }
+    private int listInnerX() { return this.window.x() + 8; }
+    private int listInnerW() { return Math.max(200, this.window.width() - 16); }
+    private int barTrackX() { return listInnerX() + listInnerW() - 7; }
+    private int barTrackY() { return listTop() + 2; }
+    private int barTrackW() { return 5; }
+    private int barTrackH() { return Math.max(16, (listBottom() - listTop()) - 4); }
+    private int totalListContentH() { return Math.max(1, this.filtered.size() * ROW_H); }
 
     @Override
     protected void init() {
@@ -129,14 +145,14 @@ public class CacheBrowserScreen extends Screen {
         int panelTop = listBottom() + 4;
         if (!replaceMode) {
             TranslationManager.CacheBrowserEntry sel = selectedEntry();
-            String val = (!this.editDraft.isEmpty() || sel == null) ? this.editDraft : sel.translatedText();
-            if (this.editDraft.isEmpty() && sel != null) {
-                val = sel.translatedText();
-            }
+            String val = this.hasEditDraft ? this.editDraft : (sel != null ? sel.translatedText() : "");
             this.editBox = new EditBox(this.font, innerX, panelTop + 21, innerW, 17, Component.literal("Edit Value"));
             this.editBox.setMaxLength(2048);
             this.editBox.setValue(val != null ? val : "");
-            this.editBox.setResponder(v -> this.editDraft = v);
+            this.editBox.setResponder(v -> {
+                this.editDraft = v;
+                this.hasEditDraft = true;
+            });
             this.addRenderableWidget(this.editBox);
 
             int bGap = 4;
@@ -249,7 +265,12 @@ public class CacheBrowserScreen extends Screen {
         }
         this.selectedIndex = -1;
         this.listScroll = 0;
+        this.scrollbar.dragging = false;
+        this.listDragging = false;
+        this.listDragMoved = false;
+        this.pendingClickIndex = -1;
         this.editDraft = "";
+        this.hasEditDraft = false;
         applyFilter();
         refreshSelectionBox();
     }
@@ -258,6 +279,10 @@ public class CacheBrowserScreen extends Screen {
         syncDraftsFromBoxes();
         this.replaceMode = !this.replaceMode;
         this.replaceArmed = false;
+        this.scrollbar.dragging = false;
+        this.listDragging = false;
+        this.listDragMoved = false;
+        this.pendingClickIndex = -1;
         this.statusText = "";
         this.clearWidgets();
         this.setFocused(null);
@@ -303,12 +328,25 @@ public class CacheBrowserScreen extends Screen {
         return filtered.get(selectedIndex);
     }
 
+    private void selectListRow(int idx) {
+        if (idx < 0 || idx >= filtered.size()) {
+            return;
+        }
+        this.selectedIndex = idx;
+        if (!replaceMode) {
+            refreshSelectionBox();
+        } else if (this.findBox != null && (this.findDraft == null || this.findDraft.isEmpty())) {
+            this.findBox.setValue(cleanDisplayText(filtered.get(idx).translatedText()));
+        }
+    }
+
     private void refreshSelectionBox() {
         TranslationManager.CacheBrowserEntry sel = selectedEntry();
         this.editDraft = (sel != null) ? sel.translatedText() : "";
         if (this.editBox != null) {
             this.editBox.setValue(this.editDraft);
         }
+        this.hasEditDraft = false;
         if (sel != null && (sel.cacheKey().contains("§x§4§1§5§4") || sel.cacheKey().contains("§x§7§C§A§F"))) {
             this.statusText = "§7รายการ Multi-span: คงแท็กสี §x§4§1§5§4§0§... ไว้ หรือแก้แบบง่ายใน Alt+T";
         } else {
@@ -342,7 +380,8 @@ public class CacheBrowserScreen extends Screen {
             return;
         }
 
-        TranslationManager.putManualOverride(sel.cacheKey(), normalized);
+        String finalValue = IconPreserver.restoreMissingPuaIcons(sel.originalDisplay(), normalized);
+        TranslationManager.putManualOverride(sel.cacheKey(), finalValue);
         TranslationManager.bumpLayoutGeneration();
         LiveEditorManager.invalidateFingerprint();
         TranslationManager.saveDiskCacheAsync();
@@ -365,6 +404,7 @@ public class CacheBrowserScreen extends Screen {
 
         this.selectedIndex = -1;
         this.editDraft = "";
+        this.hasEditDraft = false;
         reloadSnapshot();
         refreshSelectionBox();
         this.statusText = "§e↩ ลบคำแปลออกจากแคชแล้ว";
@@ -455,23 +495,33 @@ public class CacheBrowserScreen extends Screen {
         if (this.window.mouseClicked(mouseX, mouseY, button, this::relayoutWindow, this::onClose)) {
             return true;
         }
+        int top = listTop();
+        int bottom = listBottom();
+        int listH = Math.max(20, bottom - top);
+        int barScroll = this.scrollbar.handleMouseClicked(
+                mouseX, mouseY, button,
+                barTrackX(), barTrackY(), barTrackW(), barTrackH(),
+                this.listScroll, this.maxListScroll, totalListContentH(), listH
+        );
+        if (barScroll >= 0) {
+            this.listScroll = barScroll;
+            this.setFocused(null);
+            return true;
+        }
+
         if (button == 0) {
-            int innerX = this.window.x() + 8;
-            int innerW = Math.max(200, this.window.width() - 16);
-            int top = listTop();
-            int bottom = listBottom();
-            if (mouseX >= innerX && mouseX <= innerX + innerW - 4 && mouseY >= top && mouseY <= bottom) {
+            int innerX = listInnerX();
+            int rightBound = barTrackX() - 3;
+            if (mouseX >= innerX && mouseX < rightBound && mouseY >= top && mouseY <= bottom) {
                 int relY = (int) (mouseY - top) + this.listScroll;
                 int idx = relY / ROW_H;
-                if (idx >= 0 && idx < filtered.size()) {
-                    this.selectedIndex = idx;
-                    if (!replaceMode) {
-                        refreshSelectionBox();
-                    } else if (this.findBox != null && (this.findDraft == null || this.findDraft.isEmpty())) {
-                        this.findBox.setValue(cleanDisplayText(filtered.get(idx).translatedText()));
-                    }
-                    return true;
-                }
+                this.listDragging = true;
+                this.listDragMoved = false;
+                this.listDragStartY = (int) Math.round(mouseY);
+                this.listDragStartScroll = this.listScroll;
+                this.pendingClickIndex = (idx >= 0 && idx < filtered.size()) ? idx : -1;
+                this.setFocused(null);
+                return true;
             }
         }
         boolean handled = super.mouseClicked(mouseX, mouseY, button);
@@ -486,12 +536,46 @@ public class CacheBrowserScreen extends Screen {
         if (this.window.mouseDragged(mouseX, mouseY, button, this::shiftAllWidgets, this::relayoutWindow)) {
             return true;
         }
+        int listH = Math.max(20, listBottom() - listTop());
+        int barScroll = this.scrollbar.handleMouseDragged(
+                mouseY, button,
+                barTrackY(), barTrackH(),
+                this.maxListScroll, totalListContentH(), listH
+        );
+        if (barScroll >= 0) {
+            this.listScroll = barScroll;
+            return true;
+        }
+        if (button == 0 && this.listDragging) {
+            int dy = (int) Math.round(mouseY) - this.listDragStartY;
+            if (!this.listDragMoved && Math.abs(dy) > 4) {
+                this.listDragMoved = true;
+            }
+            if (this.listDragMoved && this.maxListScroll > 0) {
+                this.listScroll = Math.max(0, Math.min(this.maxListScroll, this.listDragStartScroll - dy));
+            }
+            return true;
+        }
         return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
     }
 
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
         if (this.window.mouseReleased(button)) {
+            return true;
+        }
+        if (this.scrollbar.handleMouseReleased(button)) {
+            return true;
+        }
+        if (button == 0 && this.listDragging) {
+            boolean wasClick = !this.listDragMoved;
+            int idx = this.pendingClickIndex;
+            this.listDragging = false;
+            this.listDragMoved = false;
+            this.pendingClickIndex = -1;
+            if (wasClick && idx >= 0 && idx < filtered.size()) {
+                selectListRow(idx);
+            }
             return true;
         }
         return super.mouseReleased(mouseX, mouseY, button);
@@ -529,18 +613,20 @@ public class CacheBrowserScreen extends Screen {
 
         int winX = this.window.x();
         int winW = this.window.width();
-        int innerX = winX + 8;
-        int innerW = Math.max(200, winW - 16);
+        int innerX = listInnerX();
+        int innerW = listInnerW();
         int top = listTop();
         int bottom = listBottom();
         int listH = Math.max(20, bottom - top);
+        int trackX = barTrackX();
+        int rowRight = (this.maxListScroll > 0) ? (trackX - 2) : (innerX + innerW - 2);
 
         TranslationManager.pushSkipLiterals();
         try {
             graphics.fill(innerX, top, innerX + innerW, bottom, 0x880E121C);
             graphics.renderOutline(innerX, top, innerW, listH, 0x6638BDF8);
 
-            int textMaxW = Math.max(80, innerW - 16);
+            int textMaxW = Math.max(70, rowRight - innerX - 10);
             graphics.enableScissor(innerX + 1, top + 1, innerX + innerW - 1, bottom - 1);
             int firstVisible = Math.max(0, this.listScroll / ROW_H);
             int lastVisible = Math.min(filtered.size() - 1, (this.listScroll + listH) / ROW_H + 1);
@@ -548,11 +634,13 @@ public class CacheBrowserScreen extends Screen {
                 int rowY = top + i * ROW_H - this.listScroll;
                 TranslationManager.CacheBrowserEntry item = filtered.get(i);
                 boolean isSel = (i == selectedIndex);
-                boolean hovered = mouseX >= innerX && mouseX <= innerX + innerW - 5 && mouseY >= rowY && mouseY < rowY + ROW_H
+                boolean hovered = !this.listDragMoved && !this.scrollbar.dragging
+                        && mouseX >= innerX && mouseX < rowRight
+                        && mouseY >= rowY && mouseY < rowY + ROW_H
                         && mouseY >= top && mouseY <= bottom;
 
                 int bg = isSel ? 0xAA254068 : (hovered ? 0x661C2436 : (i % 2 == 0 ? 0x33161B26 : 0x220E121A));
-                graphics.fill(innerX + 1, rowY, innerX + innerW - 5, rowY + ROW_H - 1, bg);
+                graphics.fill(innerX + 1, rowY, rowRight, rowY + ROW_H - 1, bg);
 
                 String badge = formatBadge(item.sourceTier());
                 int badgeW = this.font.width(badge + " ");
@@ -564,14 +652,12 @@ public class CacheBrowserScreen extends Screen {
             }
             graphics.disableScissor();
 
-            if (this.maxListScroll > 0) {
-                int trackX = innerX + innerW - 4;
-                int totalH = Math.max(1, filtered.size() * ROW_H);
-                int thumbH = Math.max(14, (listH * listH) / totalH);
-                int thumbY = top + ((listH - thumbH) * this.listScroll) / this.maxListScroll;
-                graphics.fill(trackX, top + 1, trackX + 3, bottom - 1, 0x33FFFFFF);
-                graphics.fill(trackX, thumbY, trackX + 3, thumbY + thumbH, 0xCC38BDF8);
-            }
+            this.scrollbar.render(
+                    graphics,
+                    trackX, barTrackY(), barTrackW(), barTrackH(),
+                    this.listScroll, this.maxListScroll, totalListContentH(), listH,
+                    mouseX, mouseY, 0xCC38BDF8
+            );
 
             int panelTop = bottom + 4;
             if (!replaceMode) {
@@ -584,7 +670,7 @@ public class CacheBrowserScreen extends Screen {
                     graphics.drawString(this.font, origStr, innerX, panelTop, 0xFFFFFF, false);
                     graphics.drawString(this.font, keyStr, innerX, panelTop + 10, 0xAAAAAA, false);
                 } else {
-                    String info = "§7คลิกเลือกรายการด้านบนเพื่อแก้ไข §8(แสดง " + filtered.size() + " จาก " + allEntries.size() + " รายการ)";
+                    String info = "§7คลิกเลือก หรือลากขึ้น-ลงเพื่อเลื่อน §8(แสดง " + filtered.size() + " จาก " + allEntries.size() + " รายการ)";
                     graphics.drawString(this.font, fitByWidth(this.font, info, innerW), innerX, panelTop + 4, 0xCCCCCC, false);
                 }
                 if (this.statusText != null && !this.statusText.isBlank()) {

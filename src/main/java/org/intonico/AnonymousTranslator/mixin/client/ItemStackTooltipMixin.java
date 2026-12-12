@@ -66,12 +66,21 @@ public class ItemStackTooltipMixin {
         }
 
         ItemStack self = (ItemStack) (Object) this;
+        boolean indexing = BilingualSearchManager.isIndexing();
+
         if (ModFilterManager.isItemIgnored(self)) {
-            for (Component line : originalLines) {
-                TextLayout.markPreserved(line);
-            }
-            if (!BilingualSearchManager.isIndexing() && MultiplayerGuard.isInspectorEnabled()) {
-                cir.setReturnValue(anonymoustranslator$appendInspectorLines(originalLines, self, originalLines.get(0)));
+            if (!indexing) {
+                List<Component> safeIgnored = new ArrayList<>(originalLines.size());
+                for (Component line : originalLines) {
+                    if (line == null) continue;
+                    Component copy = line.copy();
+                    TextLayout.markPreserved(copy);
+                    safeIgnored.add(copy);
+                }
+                if (MultiplayerGuard.isInspectorEnabled()) {
+                    safeIgnored = anonymoustranslator$appendInspectorLines(safeIgnored, self, originalLines.get(0));
+                }
+                cir.setReturnValue(safeIgnored);
             }
             return;
         }
@@ -79,7 +88,6 @@ public class ItemStackTooltipMixin {
         String originalTitle = anonymoustranslator$plainText(originalLines.get(0));
         String englishTitle = BilingualSearchManager.resolveEnglishItemName(self, originalTitle);
 
-        boolean indexing = BilingualSearchManager.isIndexing();
         if (indexing && !cfg.translateWhileIndexing) {
             if (!cfg.bilingualSearch) {
                 return;
@@ -102,22 +110,25 @@ public class ItemStackTooltipMixin {
         boolean peeking = !indexing && AnonymousTranslatorKeybinds.isPeekActive();
         if (peeking) {
             LiveEditorManager.captureItemTooltip(self, originalLines);
-            List<Component> peekLines = originalLines;
+            List<Component> peekLines = new ArrayList<>(originalLines.size());
             if (englishTitle != null && !englishTitle.isBlank() && !englishTitle.equals(originalTitle)) {
-                peekLines = new ArrayList<>(originalLines.size());
                 peekLines.add(TextLayout.preservedLiteral(englishTitle).setStyle(originalLines.get(0).getStyle()));
-                for (int i = 1; i < originalLines.size(); i++) {
-                    Component line = originalLines.get(i);
-                    TextLayout.markPreserved(line);
-                    peekLines.add(line);
-                }
+            } else {
+                Component titleCopy = originalLines.get(0).copy();
+                TextLayout.markPreserved(titleCopy);
+                peekLines.add(titleCopy);
+            }
+            for (int i = 1; i < originalLines.size(); i++) {
+                Component line = originalLines.get(i);
+                if (line == null) continue;
+                Component copy = line.copy();
+                TextLayout.markPreserved(copy);
+                peekLines.add(copy);
             }
             if (MultiplayerGuard.isInspectorEnabled()) {
                 peekLines = anonymoustranslator$appendInspectorLines(peekLines, self, originalLines.get(0));
             }
-            if (peekLines != originalLines) {
-                cir.setReturnValue(peekLines);
-            }
+            cir.setReturnValue(peekLines);
             return;
         }
 
@@ -368,7 +379,14 @@ public class ItemStackTooltipMixin {
         for (int i = 0; i < lines.size(); i++) {
             Component line = lines.get(i);
             if (line == null) continue;
-            if ((skipTitle && i == 0) || TextLayout.isPreserved(line)) {
+            if (skipTitle && i == 0) {
+                Component safeTitle = line.copy();
+                TextLayout.markPreserved(safeTitle);
+                translated.add(safeTitle);
+                changed = true;
+                continue;
+            }
+            if (TextLayout.isPreserved(line)) {
                 translated.add(line);
                 continue;
             }

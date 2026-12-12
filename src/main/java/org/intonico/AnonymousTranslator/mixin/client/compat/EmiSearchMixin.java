@@ -13,6 +13,7 @@ public class EmiSearchMixin {
 
     @Inject(method = {"bake()V"}, at = @At("HEAD"), remap = false, require = 0)
     private static void anonymoustranslator$beforeBake(CallbackInfo ci) {
+        BilingualSearchManager.resetIndexing();
         BilingualSearchManager.pushIndexing();
     }
 

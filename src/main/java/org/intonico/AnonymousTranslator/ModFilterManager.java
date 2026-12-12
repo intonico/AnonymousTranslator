@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractCommandBlockEditScreen;
@@ -244,16 +245,35 @@ public final class ModFilterManager {
         return isScreenProtected(mc.screen);
     }
 
-    public static boolean isScreenProtected(Screen screen) {
-        if (screen == null) {
+    public static boolean isCurrentScreenExternallyProtected() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.screen == null) {
             return false;
         }
-        if (screen instanceof AnonymousTranslatorConfigScreen
+        return isScreenExternallyProtected(mc.screen);
+    }
+
+    public static boolean isScreenExternallyProtected(Screen screen) {
+        if (screen == null || isOwnModScreen(screen)) {
+            return false;
+        }
+        return isScreenProtected(screen);
+    }
+
+    public static boolean isOwnModScreen(Screen screen) {
+        return screen instanceof AnonymousTranslatorConfigScreen
                 || screen instanceof LiveEditScreen
                 || screen instanceof AnonymousTranslatorGuideScreen
                 || screen instanceof CacheBrowserScreen
                 || screen instanceof GlossaryScreen
-                || screen instanceof HudLayoutEditorScreen) {
+                || screen instanceof HudLayoutEditorScreen;
+    }
+
+    public static boolean isScreenProtected(Screen screen) {
+        if (screen == null) {
+            return false;
+        }
+        if (isOwnModScreen(screen)) {
             return true;
         }
 
@@ -261,7 +281,7 @@ public final class ModFilterManager {
             String fullLower = screen.getClass().getName().toLowerCase(Locale.ROOT);
             String simpleLower = screen.getClass().getSimpleName().toLowerCase(Locale.ROOT);
             for (String pattern : ignoredScreenNames) {
-                if (simpleLower.equals(pattern) || fullLower.equals(pattern) || fullLower.contains(pattern)) {
+                if (matchesScreenPattern(simpleLower, fullLower, pattern)) {
                     return true;
                 }
             }
@@ -289,6 +309,38 @@ public final class ModFilterManager {
                 || cls.contains("guiaddwaypoint")
                 || cls.contains("waypointedit")
                 || cls.contains("guitextinput");
+    }
+
+    private static boolean matchesScreenPattern(String simpleLower, String fullLower, String pattern) {
+        if (pattern == null || pattern.isEmpty()) {
+            return false;
+        }
+        if (pattern.indexOf('*') >= 0) {
+            String target = (pattern.indexOf('.') >= 0) ? fullLower : simpleLower;
+            return matchesWildcard(target, pattern);
+        }
+        if (pattern.indexOf('.') >= 0) {
+            return fullLower.equals(pattern);
+        }
+        return simpleLower.equals(pattern);
+    }
+
+    private static boolean matchesWildcard(String target, String wildcardPattern) {
+        StringBuilder regex = new StringBuilder("^");
+        int last = 0;
+        int idx;
+        while ((idx = wildcardPattern.indexOf('*', last)) >= 0) {
+            if (idx > last) {
+                regex.append(Pattern.quote(wildcardPattern.substring(last, idx)));
+            }
+            regex.append(".*");
+            last = idx + 1;
+        }
+        if (last < wildcardPattern.length()) {
+            regex.append(Pattern.quote(wildcardPattern.substring(last)));
+        }
+        regex.append('$');
+        return Pattern.compile(regex.toString()).matcher(target).matches();
     }
 
     public static boolean shouldRelayoutScreen(Screen screen) {

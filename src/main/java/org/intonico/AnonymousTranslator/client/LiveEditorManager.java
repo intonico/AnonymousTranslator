@@ -39,20 +39,20 @@ public final class LiveEditorManager {
     private static volatile String lastOriginal = "";
     private static volatile String lastTranslated = "";
     private static volatile String lastFingerprint = "";
+    private static volatile String lastItemFirstRaw = "";
     private static volatile long lastItemCaptureMs = 0L;
     private static volatile long lastCaptureUpdateMs = 0L;
-    private static volatile boolean itemTooltipPendingRender = false;
 
     private LiveEditorManager() {}
 
     public static void captureItemTooltip(ItemStack stack, List<Component> originalLines) {
         if (originalLines == null || originalLines.isEmpty()) return;
         long now = System.currentTimeMillis();
+        String firstRaw = safePlainString(originalLines.get(0));
+        lastItemFirstRaw = firstRaw;
         lastItemCaptureMs = now;
         lastCaptureUpdateMs = now;
-        itemTooltipPendingRender = true;
 
-        String firstRaw = safePlainString(originalLines.get(0));
         String fingerprint = "ITEM|" + firstRaw + "|" + originalLines.size() + "|" + TranslationManager.layoutGeneration();
         if (fingerprint.equals(lastFingerprint) && !lastLines.isEmpty()) {
             return;
@@ -64,16 +64,13 @@ public final class LiveEditorManager {
     public static void captureGeneralTooltip(List<Component> rawLines) {
         if (rawLines == null || rawLines.isEmpty()) return;
         long now = System.currentTimeMillis();
-        if (itemTooltipPendingRender && (now - lastItemCaptureMs) < 350L) {
-            itemTooltipPendingRender = false;
-            return;
-        }
-        if ((now - lastItemCaptureMs) < 120L) {
+        String firstRaw = safePlainString(rawLines.get(0));
+
+        if ((now - lastItemCaptureMs) < 150L && isSameAsLastItemTooltip(firstRaw)) {
             return;
         }
 
         lastCaptureUpdateMs = now;
-        String firstRaw = safePlainString(rawLines.get(0));
         String fingerprint = "GEN|" + firstRaw + "|" + rawLines.size() + "|" + TranslationManager.layoutGeneration();
         if (fingerprint.equals(lastFingerprint) && !lastLines.isEmpty()) {
             return;
@@ -104,14 +101,6 @@ public final class LiveEditorManager {
 
     public static void captureGeneralOrderedTooltip(List<? extends FormattedCharSequence> rawLines) {
         if (rawLines == null || rawLines.isEmpty()) return;
-        long now = System.currentTimeMillis();
-        if (itemTooltipPendingRender && (now - lastItemCaptureMs) < 350L) {
-            itemTooltipPendingRender = false;
-            return;
-        }
-        if ((now - lastItemCaptureMs) < 120L) {
-            return;
-        }
         List<Component> asComp = new ArrayList<>(rawLines.size());
         for (FormattedCharSequence seq : rawLines) {
             if (seq != null) {
@@ -121,6 +110,27 @@ public final class LiveEditorManager {
         if (!asComp.isEmpty()) {
             captureGeneralTooltip(asComp);
         }
+    }
+
+    private static boolean isSameAsLastItemTooltip(String firstRaw) {
+        if (firstRaw == null || firstRaw.isBlank()) {
+            return false;
+        }
+        String cleanFirst = firstRaw.trim();
+        if (!lastItemFirstRaw.isEmpty() && cleanFirst.equals(lastItemFirstRaw.trim())) {
+            return true;
+        }
+        List<EditableLine> current = lastLines;
+        if (current != null && !current.isEmpty()) {
+            EditableLine head = current.get(0);
+            if (head.originalText() != null && cleanFirst.equals(head.originalText().trim())) {
+                return true;
+            }
+            if (head.currentTranslation() != null && cleanFirst.equals(head.currentTranslation().trim())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static List<EditableLine> buildEditableLines(ItemStack stack, List<Component> originalLines) {

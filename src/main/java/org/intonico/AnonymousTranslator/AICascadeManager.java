@@ -1,5 +1,3 @@
-// --- START OF FILE main/java/org/intonico/anonymoustranslator/AICascadeManager.java ---
-
 package org.intonico.anonymoustranslator;
 
 import com.google.gson.Gson;
@@ -57,6 +55,8 @@ public class AICascadeManager {
     private static final Semaphore LOCAL_SEMAPHORE = new Semaphore(1, true);
 
     private static final String DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+    private static final String DEFAULT_OPENAI_URL = "https://api.openai.com/v1/chat/completions";
+    private static final String DEFAULT_OPENAI_MODEL = "gpt-4o-mini";
     private static final String DEFAULT_LOCAL_URL = "http://localhost:11434/v1/chat/completions";
     private static final String DEFAULT_LOCAL_MODEL = "qwen2.5:7b";
     private static final Pattern THINK_BLOCK = Pattern.compile("(?is)<think>.*?</think>");
@@ -95,8 +95,8 @@ public class AICascadeManager {
         public String geminiApiKey = "";
         public String geminiModel = DEFAULT_GEMINI_MODEL;
         public String openaiApiKey = "";
-        public String openaiApiUrl = "https://api.openai.com/v1/chat/completions";
-        public String openaiModel = "gpt-4o-mini";
+        public String openaiApiUrl = DEFAULT_OPENAI_URL;
+        public String openaiModel = DEFAULT_OPENAI_MODEL;
         public boolean openaiRequireApiKey = true;
     }
 
@@ -198,7 +198,9 @@ public class AICascadeManager {
                     || !rawJson.contains("aiTimeoutSeconds")
                     || !rawJson.contains("localBatchSize")
                     || !rawJson.contains("cloudBatchSize")
-                    || !rawJson.contains("translationTone");
+                    || !rawJson.contains("translationTone")
+                    || !rawJson.contains("openaiApiUrl")
+                    || !rawJson.contains("openaiModel");
 
             loaded.translationTone = normalizeTone(loaded.translationTone);
             if (loaded.aiTimeoutSeconds <= 0) {
@@ -224,6 +226,21 @@ public class AICascadeManager {
             if (loaded.localAiModel == null || loaded.localAiModel.isBlank()) {
                 loaded.localAiModel = DEFAULT_LOCAL_MODEL;
                 dirty = true;
+            }
+            if (loaded.openaiApiUrl == null || loaded.openaiApiUrl.isBlank()) {
+                loaded.openaiApiUrl = DEFAULT_OPENAI_URL;
+                dirty = true;
+            }
+            if (loaded.openaiModel == null || loaded.openaiModel.isBlank()) {
+                loaded.openaiModel = DEFAULT_OPENAI_MODEL;
+                dirty = true;
+            }
+            if (loaded.deeplApiKey != null && !loaded.deeplApiKey.isBlank()) {
+                boolean expectedFree = loaded.deeplApiKey.trim().endsWith(":fx");
+                if (loaded.deeplFreeTier != expectedFree) {
+                    loaded.deeplFreeTier = expectedFree;
+                    dirty = true;
+                }
             }
             if (loaded.geminiModel != null && loaded.geminiModel.trim().toLowerCase(Locale.ROOT).startsWith("models/")) {
                 loaded.geminiModel = loaded.geminiModel.trim().substring("models/".length()).trim();
@@ -1038,7 +1055,7 @@ public class AICascadeManager {
             String key = (cfg.deeplApiKey == null) ? "" : cfg.deeplApiKey.trim();
             if (key.isEmpty()) return new AttemptOutcome(null, "ยังไม่ได้ใส่ API Key");
 
-            boolean freeTier = key.endsWith(":fx");
+            boolean freeTier = key.endsWith(":fx") || cfg.deeplFreeTier;
             String domain = freeTier ? "api-free.deepl.com" : "api.deepl.com";
             StringBuilder body = new StringBuilder("target_lang=")
                     .append(URLEncoder.encode(deeplTargetLang(targetLang), StandardCharsets.UTF_8));

@@ -3,14 +3,18 @@ package org.intonico.anonymoustranslator;
 import java.util.ArrayList;
 import java.util.List;
 
-final class IconPreserver {
+public final class IconPreserver {
 
     private IconPreserver() {}
 
-    static boolean isIconGlyph(int codePoint) {
-        if ((codePoint >= 0xE000 && codePoint <= 0xF8FF)
+    public static boolean isPuaGlyph(int codePoint) {
+        return (codePoint >= 0xE000 && codePoint <= 0xF8FF)
                 || (codePoint >= 0xF0000 && codePoint <= 0xFFFFD)
-                || (codePoint >= 0x100000 && codePoint <= 0x10FFFD)) {
+                || (codePoint >= 0x100000 && codePoint <= 0x10FFFD);
+    }
+
+    public static boolean isIconGlyph(int codePoint) {
+        if (isPuaGlyph(codePoint)) {
             return true;
         }
         if (AnonymousTranslatorConfig.get().autoDetectSourceLanguage || TranslationManager.isTargetCjk()) {
@@ -25,7 +29,7 @@ final class IconPreserver {
                 || (codePoint >= 0xFE30 && codePoint <= 0xFE4F);
     }
 
-    static boolean containsIconGlyphs(String text) {
+    public static boolean containsIconGlyphs(String text) {
         if (text == null || text.isEmpty()) {
             return false;
         }
@@ -39,7 +43,7 @@ final class IconPreserver {
         return false;
     }
 
-    static int countIconGlyphs(String text) {
+    public static int countIconGlyphs(String text) {
         if (text == null || text.isEmpty()) {
             return 0;
         }
@@ -54,7 +58,26 @@ final class IconPreserver {
         return count;
     }
 
-    static String restore(String original, String translated) {
+    public static String restoreMissingPuaIcons(String original, String edited) {
+        if (original == null || original.isEmpty() || edited == null) {
+            return edited;
+        }
+        StringBuilder missing = new StringBuilder();
+        for (int i = 0; i < original.length(); ) {
+            int cp = original.codePointAt(i);
+            int n = Character.charCount(cp);
+            if (isPuaGlyph(cp)) {
+                String glyph = new String(Character.toChars(cp));
+                if (!edited.contains(glyph)) {
+                    missing.append(glyph);
+                }
+            }
+            i += n;
+        }
+        return (missing.length() > 0) ? missing + " " + edited : edited;
+    }
+
+    public static String restore(String original, String translated) {
         if (original == null || translated == null || original.equals(translated)) {
             return translated;
         }

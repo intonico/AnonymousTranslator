@@ -79,10 +79,12 @@ public class TextHandlerMixin {
                 if (TextLayout.containsThai(target)) {
                     List<FormattedText> thai = TextLayout.splitFormattedTextThai(Component.literal(target).setStyle(readable), readable, maxWidth);
                     if (thai != null && !thai.isEmpty()) {
+                        anonymoustranslator$pushWrapBalanced(false);
                         cir.setReturnValue(thai);
                         return;
                     }
                 } else if (!target.equals(text)) {
+                    anonymoustranslator$pushWrapBalanced(false);
                     cir.setReturnValue(((StringSplitter) (Object) this).splitLines(target, maxWidth, readable));
                     return;
                 }
@@ -121,10 +123,12 @@ public class TextHandlerMixin {
                 if (TextLayout.containsThai(anonymoustranslator$safePlain(target))) {
                     List<FormattedText> thai = TextLayout.splitFormattedTextThai(target, safeStyle, maxWidth);
                     if (thai != null && !thai.isEmpty()) {
+                        anonymoustranslator$pushWrapBalanced(false);
                         cir.setReturnValue(thai);
                         return;
                     }
                 } else if (target != text) {
+                    anonymoustranslator$pushWrapBalanced(false);
                     cir.setReturnValue(((StringSplitter) (Object) this).splitLines(target, maxWidth, safeStyle));
                     return;
                 }
@@ -166,11 +170,13 @@ public class TextHandlerMixin {
                         for (int i = 0; i < thai.size(); i++) {
                             consumer.accept(thai.get(i), i > 0);
                         }
+                        anonymoustranslator$pushWrapBalanced(false);
                         ci.cancel();
                         return;
                     }
                 } else if (target != text) {
                     ((StringSplitter) (Object) this).splitLines(target, maxWidth, safeStyle, consumer);
+                    anonymoustranslator$pushWrapBalanced(false);
                     ci.cancel();
                     return;
                 }

@@ -131,7 +131,10 @@ public abstract class ChatHudMixin {
         String trimmed = plain.trim();
         if (trimmed.length() < 3) return false;
         if (trimmed.contains("[แปล]") || trimmed.contains("[แปลแช็ต]")) return false;
-        if (TranslationManager.isAlreadyInTargetScript(trimmed)) return false;
+        if (TranslationManager.isAlreadyInTargetScript(trimmed)
+                || TranslationManager.isKnownTranslatedOutput(trimmed)) {
+            return false;
+        }
         return TranslationManager.isTranslatableLiteralText(trimmed) || anonymoustranslator$containsMultiLetters(trimmed);
     }
 

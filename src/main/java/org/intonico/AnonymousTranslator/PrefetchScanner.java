@@ -1,5 +1,3 @@
-// --- START OF FILE main/java/org/intonico/anonymoustranslator/PrefetchScanner.java ---
-
 package org.intonico.anonymoustranslator;
 
 import com.google.gson.JsonArray;
@@ -81,6 +79,7 @@ public final class PrefetchScanner {
             "%%|(?<![\\d}])%(?:\\d+\\$)?[-#+0,(]*\\d*(?:\\.\\d+)?[bBhHsScCdoxXeEfgGaA]|\\$\\([^)]*\\)|\\{[^{}]+\\}|§x(?:§[0-9a-fA-F]){6}|§[0-9a-fk-orxKORX]"
     );
     private static final Pattern MDX_INLINE_TAG = Pattern.compile("</?[A-Z][A-Za-z0-9]*(?:\\s[^>]*)?/?>");
+    private static final Pattern ANY_MARKUP_TAG = Pattern.compile("<!--.*?-->|</?[A-Za-z][A-Za-z0-9_-]*(?:\\s[^>]*)?/?>");
     private static final Pattern CITADEL_INLINE_TAG = Pattern.compile("<(?:entity|item|recipe|image|NEWLINE)[^>]*>", Pattern.CASE_INSENSITIVE);
     private static final Pattern I18N_DOTTED_KEY = Pattern.compile("^[a-z0-9_.-]+\\.[a-z0-9_.-]+$");
 
@@ -1151,6 +1150,7 @@ public final class PrefetchScanner {
         }
 
         boolean inCodeBlock = false;
+        boolean inMultilineTag = false;
         StringBuilder paragraph = new StringBuilder();
 
         for (; i < lines.length; i++) {
@@ -1167,13 +1167,38 @@ public final class PrefetchScanner {
             }
             if (inCodeBlock) continue;
 
-            if (trimmed.isEmpty() || trimmed.equals("---") || trimmed.equals("***")
-                    || trimmed.startsWith("<") || trimmed.startsWith("![")) {
+            if (inMultilineTag) {
+                if (trimmed.contains(">")) {
+                    inMultilineTag = false;
+                }
+                continue;
+            }
+
+            if (trimmed.isEmpty() || trimmed.equals("---") || trimmed.equals("***") || trimmed.startsWith("![")) {
                 if (paragraph.length() > 0) {
                     added += addGuideParagraph(paragraph.toString(), unique);
                     paragraph.setLength(0);
                 }
                 continue;
+            }
+
+            if (trimmed.startsWith("<")) {
+                if (!trimmed.contains(">")) {
+                    inMultilineTag = true;
+                    if (paragraph.length() > 0) {
+                        added += addGuideParagraph(paragraph.toString(), unique);
+                        paragraph.setLength(0);
+                    }
+                    continue;
+                }
+                String visibleAfterTags = ANY_MARKUP_TAG.matcher(trimmed).replaceAll(" ").trim();
+                if (visibleAfterTags.isEmpty()) {
+                    if (paragraph.length() > 0) {
+                        added += addGuideParagraph(paragraph.toString(), unique);
+                        paragraph.setLength(0);
+                    }
+                    continue;
+                }
             }
 
             if (trimmed.startsWith("#")) {

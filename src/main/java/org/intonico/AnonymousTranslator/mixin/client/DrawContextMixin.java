@@ -118,7 +118,8 @@ public abstract class DrawContextMixin {
         if (!outermost || anonymoustranslator$isTooltipIgnored()) {
             return lines;
         }
-        if (!BilingualSearchManager.isIndexing() && !TranslationManager.isScreenProtectedContext()) {
+        if (!BilingualSearchManager.isIndexing() && !TranslationManager.isScreenProtectedContext()
+                && !anonymoustranslator$isTooltipFromItemStack()) {
             LiveEditorManager.captureGeneralOrderedTooltip(lines);
         }
         return TextLayout.translateAndWrapOrdered(lines);
@@ -144,7 +145,8 @@ public abstract class DrawContextMixin {
         if (!outermost || anonymoustranslator$isTooltipIgnored()) {
             return lines;
         }
-        if (!BilingualSearchManager.isIndexing() && !TranslationManager.isScreenProtectedContext()) {
+        if (!BilingualSearchManager.isIndexing() && !TranslationManager.isScreenProtectedContext()
+                && !anonymoustranslator$isTooltipFromItemStack()) {
             LiveEditorManager.captureGeneralOrderedTooltip(lines);
         }
         return TextLayout.translateAndWrapOrdered(lines);
@@ -170,7 +172,8 @@ public abstract class DrawContextMixin {
         if (!outermost || anonymoustranslator$isTooltipIgnored()) {
             return lines;
         }
-        if (!BilingualSearchManager.isIndexing() && !TranslationManager.isScreenProtectedContext()) {
+        if (!BilingualSearchManager.isIndexing() && !TranslationManager.isScreenProtectedContext()
+                && !anonymoustranslator$isTooltipFromItemStack()) {
             LiveEditorManager.captureGeneralTooltip(lines);
         }
         return anonymoustranslator$maybeAppendGeneralInspector(TextLayout.translateAndWrapTooltip(lines));
@@ -196,7 +199,8 @@ public abstract class DrawContextMixin {
         if (!outermost || anonymoustranslator$isTooltipIgnored()) {
             return lines;
         }
-        if (!BilingualSearchManager.isIndexing() && !TranslationManager.isScreenProtectedContext()) {
+        if (!BilingualSearchManager.isIndexing() && !TranslationManager.isScreenProtectedContext()
+                && !anonymoustranslator$isTooltipFromItemStack()) {
             LiveEditorManager.captureGeneralTooltip(lines);
         }
         return anonymoustranslator$maybeAppendGeneralInspector(TextLayout.translateAndWrapTooltip(lines));
@@ -220,7 +224,26 @@ public abstract class DrawContextMixin {
     private void anonymoustranslator$beforeForgeItemTooltip(
             Font font, List<Component> lines, Optional<TooltipComponent> image, ItemStack stack, int x, int y, CallbackInfo ci
     ) {
-        anonymoustranslator$pushTooltipIgnored(ModFilterManager.isItemIgnored(stack));
+        anonymoustranslator$pushTooltipContext(ModFilterManager.isItemIgnored(stack), stack != null && !stack.isEmpty());
+    }
+
+    @ModifyVariable(
+            method = "renderTooltip(Lnet/minecraft/client/gui/Font;Ljava/util/List;Ljava/util/Optional;Lnet/minecraft/world/item/ItemStack;II)V",
+            at = @At("HEAD"),
+            argsOnly = true,
+            require = 0,
+            remap = false
+    )
+    private List<Component> anonymoustranslator$renderForgeItemTooltip(List<Component> lines) {
+        boolean outermost = anonymoustranslator$enterTooltipRender();
+        if (!outermost || anonymoustranslator$isTooltipIgnored()) {
+            return lines;
+        }
+        if (!BilingualSearchManager.isIndexing() && !TranslationManager.isScreenProtectedContext()
+                && !anonymoustranslator$isTooltipFromItemStack()) {
+            LiveEditorManager.captureGeneralTooltip(lines);
+        }
+        return anonymoustranslator$maybeAppendGeneralInspector(TextLayout.translateAndWrapTooltip(lines));
     }
 
     @Inject(
@@ -230,7 +253,8 @@ public abstract class DrawContextMixin {
             remap = false
     )
     private void anonymoustranslator$afterForgeItemTooltip(CallbackInfo ci) {
-        anonymoustranslator$popIgnoredTooltipStack();
+        anonymoustranslator$exitTooltipRender();
+        anonymoustranslator$popTooltipContext();
     }
 
     @Inject(
@@ -242,7 +266,7 @@ public abstract class DrawContextMixin {
     private void anonymoustranslator$beforeForgeTooltip(
             Font font, List<? extends FormattedText> lines, int x, int y, ItemStack stack, CallbackInfo ci
     ) {
-        anonymoustranslator$pushTooltipIgnored(ModFilterManager.isItemIgnored(stack));
+        anonymoustranslator$pushTooltipContext(ModFilterManager.isItemIgnored(stack), stack != null && !stack.isEmpty());
     }
 
     @ModifyVariable(
@@ -257,7 +281,8 @@ public abstract class DrawContextMixin {
         if (!outermost || anonymoustranslator$isTooltipIgnored()) {
             return lines;
         }
-        if (!BilingualSearchManager.isIndexing() && !TranslationManager.isScreenProtectedContext()) {
+        if (!BilingualSearchManager.isIndexing() && !TranslationManager.isScreenProtectedContext()
+                && !anonymoustranslator$isTooltipFromItemStack()) {
             anonymoustranslator$captureFormattedList(lines);
         }
         return TextLayout.translateAndWrapFormatted(lines);
@@ -271,7 +296,7 @@ public abstract class DrawContextMixin {
     )
     private void anonymoustranslator$afterForgeTooltip(CallbackInfo ci) {
         anonymoustranslator$exitTooltipRender();
-        anonymoustranslator$popIgnoredTooltipStack();
+        anonymoustranslator$popTooltipContext();
     }
 
     @Unique
@@ -346,13 +371,14 @@ public abstract class DrawContextMixin {
     }
 
     @Unique
-    private static void anonymoustranslator$pushTooltipIgnored(boolean ignored) {
+    private static void anonymoustranslator$pushTooltipContext(boolean ignored, boolean fromItemStack) {
         Deque<Long> stack = anonymoustranslator$ignoredTooltipStack.get();
         int epoch = TranslationManager.tickEpoch();
-        if (!stack.isEmpty() && (int) (stack.peekFirst() >>> 1) != epoch) {
+        if (!stack.isEmpty() && (int) (stack.peekFirst() >>> 2) != epoch) {
             stack.clear();
         }
-        stack.push((((long) epoch) << 1) | (ignored ? 1L : 0L));
+        long flags = (ignored ? 1L : 0L) | (fromItemStack ? 2L : 0L);
+        stack.push((((long) epoch) << 2) | flags);
         if (ignored) {
             TranslationManager.pushSkipLiterals();
         }
@@ -365,7 +391,7 @@ public abstract class DrawContextMixin {
             return false;
         }
         long top = stack.peekFirst();
-        if ((int) (top >>> 1) != TranslationManager.tickEpoch()) {
+        if ((int) (top >>> 2) != TranslationManager.tickEpoch()) {
             stack.clear();
             anonymoustranslator$ignoredTooltipStack.remove();
             return false;
@@ -374,7 +400,22 @@ public abstract class DrawContextMixin {
     }
 
     @Unique
-    private static void anonymoustranslator$popIgnoredTooltipStack() {
+    private static boolean anonymoustranslator$isTooltipFromItemStack() {
+        Deque<Long> stack = anonymoustranslator$ignoredTooltipStack.get();
+        if (stack.isEmpty()) {
+            return false;
+        }
+        long top = stack.peekFirst();
+        if ((int) (top >>> 2) != TranslationManager.tickEpoch()) {
+            stack.clear();
+            anonymoustranslator$ignoredTooltipStack.remove();
+            return false;
+        }
+        return (top & 2L) != 0L;
+    }
+
+    @Unique
+    private static void anonymoustranslator$popTooltipContext() {
         Deque<Long> stack = anonymoustranslator$ignoredTooltipStack.get();
         if (!stack.isEmpty()) {
             long top = stack.pop();

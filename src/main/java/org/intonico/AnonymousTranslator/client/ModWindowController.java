@@ -25,6 +25,99 @@ public final class ModWindowController {
         void shift(int dx, int dy);
     }
 
+    public static final class ScrollbarState {
+        public boolean dragging = false;
+        private int grabOffset = 0;
+
+        public boolean hitTest(double mouseX, double mouseY, int trackX, int trackY, int trackW, int trackH) {
+            return mouseX >= trackX - 3 && mouseX <= trackX + trackW + 2
+                    && mouseY >= trackY && mouseY <= trackY + trackH;
+        }
+
+        public int handleMouseClicked(
+                double mouseX, double mouseY, int button,
+                int trackX, int trackY, int trackW, int trackH,
+                int scrollOffset, int maxScroll, int totalContentH, int viewH
+        ) {
+            if (button != 0 || maxScroll <= 0 || trackH <= 0) {
+                return -1;
+            }
+            if (!hitTest(mouseX, mouseY, trackX, trackY, trackW, trackH)) {
+                return -1;
+            }
+            int thumbH = computeThumbHeight(trackH, totalContentH, viewH);
+            int thumbY = computeThumbY(trackY, trackH, thumbH, scrollOffset, maxScroll);
+            int my = (int) Math.round(mouseY);
+            this.dragging = true;
+            if (my >= thumbY && my <= thumbY + thumbH) {
+                this.grabOffset = my - thumbY;
+                return scrollOffset;
+            }
+            this.grabOffset = thumbH / 2;
+            return computeScrollFromMouse(my, trackY, trackH, thumbH, maxScroll);
+        }
+
+        public int handleMouseDragged(
+                double mouseY, int button,
+                int trackY, int trackH,
+                int maxScroll, int totalContentH, int viewH
+        ) {
+            if (button != 0 || !this.dragging || maxScroll <= 0 || trackH <= 0) {
+                return -1;
+            }
+            int thumbH = computeThumbHeight(trackH, totalContentH, viewH);
+            int my = (int) Math.round(mouseY);
+            return computeScrollFromMouse(my, trackY, trackH, thumbH, maxScroll);
+        }
+
+        public boolean handleMouseReleased(int button) {
+            if (button == 0 && this.dragging) {
+                this.dragging = false;
+                return true;
+            }
+            return false;
+        }
+
+        public void render(
+                GuiGraphics graphics,
+                int trackX, int trackY, int trackW, int trackH,
+                int scrollOffset, int maxScroll, int totalContentH, int viewH,
+                int mouseX, int mouseY, int accentColor
+        ) {
+            if (maxScroll <= 0 || trackH <= 0) {
+                return;
+            }
+            int thumbH = computeThumbHeight(trackH, totalContentH, viewH);
+            int thumbY = computeThumbY(trackY, trackH, thumbH, scrollOffset, maxScroll);
+            boolean hovered = hitTest(mouseX, mouseY, trackX, trackY, trackW, trackH);
+            int trackBg = (hovered || this.dragging) ? 0x55FFFFFF : 0x33FFFFFF;
+            int thumbColor = this.dragging ? 0xFFFFFFFF : (hovered ? 0xEE7DD3FC : accentColor);
+
+            graphics.fill(trackX, trackY, trackX + trackW, trackY + trackH, trackBg);
+            graphics.fill(trackX, thumbY, trackX + trackW, thumbY + thumbH, thumbColor);
+        }
+
+        private int computeThumbHeight(int trackH, int totalContentH, int viewH) {
+            int safeTotal = Math.max(1, totalContentH);
+            int safeView = Math.max(1, viewH);
+            int raw = (trackH * safeView) / safeTotal;
+            return Math.max(14, Math.min(trackH, raw));
+        }
+
+        private int computeThumbY(int trackY, int trackH, int thumbH, int scrollOffset, int maxScroll) {
+            if (maxScroll <= 0) return trackY;
+            int travel = Math.max(0, trackH - thumbH);
+            return trackY + (travel * Math.max(0, Math.min(maxScroll, scrollOffset))) / maxScroll;
+        }
+
+        private int computeScrollFromMouse(int mouseY, int trackY, int trackH, int thumbH, int maxScroll) {
+            int travel = Math.max(1, trackH - thumbH);
+            int desiredThumbY = mouseY - this.grabOffset;
+            double ratio = Math.max(0.0, Math.min(1.0, (double) (desiredThumbY - trackY) / (double) travel));
+            return (int) Math.round(ratio * maxScroll);
+        }
+    }
+
     private final String windowId;
     private final int defaultW;
     private final int defaultH;

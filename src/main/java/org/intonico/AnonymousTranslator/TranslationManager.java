@@ -471,6 +471,10 @@ public class TranslationManager {
         return !BilingualSearchManager.isIndexing() && ModFilterManager.isCurrentScreenProtected();
     }
 
+    public static boolean isScreenExternallyProtectedContext() {
+        return !BilingualSearchManager.isIndexing() && ModFilterManager.isCurrentScreenExternallyProtected();
+    }
+
     private static boolean shouldAllowEnqueue() {
         return !translationPaused && (AnonymousTranslatorConfig.get().translateWhileIndexing || !BilingualSearchManager.isIndexing());
     }
@@ -663,7 +667,7 @@ public class TranslationManager {
             String english = englishTranslations.get(key);
             return (english != null && !english.isBlank()) ? english : originalText;
         }
-        if (!translationActive || isKeyExcluded(key)) {
+        if (!translationActive || isKeyExcluded(key) || isScreenExternallyProtectedContext()) {
             return originalText;
         }
         if (originalText.equals(key)) {
@@ -1940,7 +1944,6 @@ public class TranslationManager {
     public static boolean isAlreadyInTargetScript(String text) {
         String lang = googleLang;
         if (lang == null || text == null || text.isEmpty()) return false;
-        if (REVERSE_CACHE.containsKey(text) || lookupEnglishForTranslated(text) != null) return true;
 
         String lower = lang.toLowerCase(Locale.ROOT);
         if (lower.startsWith("th")) return hasThai(text);
@@ -1953,6 +1956,11 @@ public class TranslationManager {
             return hasCyrillic(text);
         }
         return false;
+    }
+
+    public static boolean isKnownTranslatedOutput(String text) {
+        if (text == null || text.isBlank()) return false;
+        return REVERSE_CACHE.containsKey(text) || lookupEnglishForTranslated(text) != null;
     }
 
     private static boolean hasVietnamese(String text) {
@@ -2344,18 +2352,17 @@ public class TranslationManager {
                     continue;
                 }
 
-                String sourceForSpaces = (en != null && !en.isBlank()) ? en : key;
-                String cleaned = ThaiPostProcessor.polish(
-                        sourceForSpaces,
-                        PlaceholderGuard.preserveEdgeSpaces(sourceForSpaces, PlaceholderGuard.cleanup(val)),
-                        lang
-                );
                 String compareSource = (en != null && !en.isBlank())
                         ? en
                         : (isMissingLangKey(key) ? humanizeLangKey(key) : key);
+                String cleaned = ThaiPostProcessor.polish(
+                        compareSource,
+                        PlaceholderGuard.preserveEdgeSpaces(compareSource, PlaceholderGuard.cleanup(val)),
+                        lang
+                );
                 if (cleaned.isBlank()
                         || visibleText(cleaned).equalsIgnoreCase(visibleText(compareSource))
-                        || ThaiPostProcessor.isSuspectTranslation(sourceForSpaces, cleaned, lang)) {
+                        || ThaiPostProcessor.isSuspectTranslation(compareSource, cleaned, lang)) {
                     it.remove();
                     SOURCES.remove(key);
                     removedBad++;
@@ -2431,7 +2438,14 @@ public class TranslationManager {
     private static void recordReverseMapping(String key, String translated) {
         if (key == null || translated == null || translated.isBlank()) return;
         String english = englishTranslations.get(key);
-        String source = (english != null && !english.isBlank()) ? english : (looksLikeLangKey(key) ? null : key);
+        String source;
+        if (english != null && !english.isBlank()) {
+            source = english;
+        } else if (isMissingLangKey(key)) {
+            source = humanizeLangKey(key);
+        } else {
+            source = looksLikeLangKey(key) ? null : key;
+        }
         if (source == null || source.isBlank() || source.equalsIgnoreCase(translated)) return;
 
         if (key.contains("{{N") || key.contains("{{R") || translated.contains("{{N") || translated.contains("{{R")) {
@@ -2459,7 +2473,9 @@ public class TranslationManager {
             String val = kv.getValue();
             if (key == null || val == null) continue;
             String en = englishTranslations.get(key);
-            String origDisplay = (en != null && !en.isBlank()) ? en : key;
+            String origDisplay = (en != null && !en.isBlank())
+                    ? en
+                    : (isMissingLangKey(key) ? humanizeLangKey(key) : key);
             entries.add(new CacheBrowserEntry(key, origDisplay, val, getSourceTier(key)));
         }
         return entries;
@@ -2592,6 +2608,10 @@ public class TranslationManager {
         String en = englishTranslations.get(key);
         if (en != null && !en.isBlank()) {
             return needsTranslation(key, en) ? en : null;
+        }
+        if (isMissingLangKey(key)) {
+            String humanized = humanizeLangKey(key);
+            return needsTranslation(key, humanized) ? humanized : null;
         }
         if (isKeyFormat(key)
                 || key.contains("{{AT")

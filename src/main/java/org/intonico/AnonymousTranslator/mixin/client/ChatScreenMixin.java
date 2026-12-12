@@ -55,6 +55,9 @@ public abstract class ChatScreenMixin extends Screen {
     @Unique
     private int anonymoustranslator$skipDepth = 0;
 
+    @Unique
+    private int anonymoustranslator$hoverPopped = 0;
+
     protected ChatScreenMixin(Component title) {
         super(title);
     }
@@ -83,9 +86,44 @@ public abstract class ChatScreenMixin extends Screen {
         }
     }
 
+    @Inject(
+            method = "render(Lnet/minecraft/client/gui/GuiGraphics;IIF)V",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/client/gui/GuiGraphics;renderComponentHoverEffect(Lnet/minecraft/client/gui/Font;Lnet/minecraft/network/chat/Style;II)V",
+                    shift = At.Shift.BEFORE
+            ),
+            require = 0
+    )
+    private void anonymoustranslator$beforeRenderHover(GuiGraphics graphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
+        if (this.anonymoustranslator$skipDepth > 0) {
+            this.anonymoustranslator$skipDepth--;
+            TranslationManager.popSkipLiterals();
+            this.anonymoustranslator$hoverPopped++;
+        }
+    }
+
+    @Inject(
+            method = "render(Lnet/minecraft/client/gui/GuiGraphics;IIF)V",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/client/gui/GuiGraphics;renderComponentHoverEffect(Lnet/minecraft/client/gui/Font;Lnet/minecraft/network/chat/Style;II)V",
+                    shift = At.Shift.AFTER
+            ),
+            require = 0
+    )
+    private void anonymoustranslator$afterRenderHover(GuiGraphics graphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
+        if (this.anonymoustranslator$hoverPopped > 0) {
+            this.anonymoustranslator$hoverPopped--;
+            TranslationManager.pushSkipLiterals();
+            this.anonymoustranslator$skipDepth++;
+        }
+    }
+
     @Inject(method = "render(Lnet/minecraft/client/gui/GuiGraphics;IIF)V", at = @At("RETURN"), require = 0)
     private void anonymoustranslator$afterRenderChatScreen(GuiGraphics graphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
-        if (this.anonymoustranslator$skipDepth > 0) {
+        this.anonymoustranslator$hoverPopped = 0;
+        while (this.anonymoustranslator$skipDepth > 0) {
             this.anonymoustranslator$skipDepth--;
             TranslationManager.popSkipLiterals();
         }
@@ -95,6 +133,7 @@ public abstract class ChatScreenMixin extends Screen {
     private void anonymoustranslator$onRemoved(CallbackInfo ci) {
         this.anonymoustranslator$reqToken++;
         this.anonymoustranslator$translating = false;
+        this.anonymoustranslator$hoverPopped = 0;
         while (this.anonymoustranslator$skipDepth > 0) {
             this.anonymoustranslator$skipDepth--;
             TranslationManager.popSkipLiterals();

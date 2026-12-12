@@ -548,8 +548,23 @@ public final class ExportManager {
                             case 'n' -> decoded.append('\n');
                             case 't' -> decoded.append('\t');
                             case 'r' -> decoded.append('\r');
+                            case 'b' -> decoded.append('\b');
+                            case 'f' -> decoded.append('\f');
+                            case 'u' -> {
+                                if (pos + 4 <= src.length()) {
+                                    String hex = src.substring(pos, pos + 4);
+                                    try {
+                                        decoded.append((char) Integer.parseInt(hex, 16));
+                                        pos += 4;
+                                    } catch (NumberFormatException ignored) {
+                                        decoded.append("\\u");
+                                    }
+                                } else {
+                                    decoded.append("\\u");
+                                }
+                            }
                             case '\\', '"', '\'' -> decoded.append(next);
-                            default -> decoded.append('\\').append(next);
+                            default -> decoded.append(next);
                         }
                     } else if (ch == quote) {
                         break;
@@ -667,6 +682,10 @@ public final class ExportManager {
                 // ignore CR
             } else if (c == '\t') {
                 sb.append("\\t");
+            } else if (c == '\b') {
+                sb.append("\\b");
+            } else if (c == '\f') {
+                sb.append("\\f");
             } else {
                 sb.append(c);
             }

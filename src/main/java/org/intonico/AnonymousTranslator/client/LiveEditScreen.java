@@ -19,6 +19,7 @@ import net.minecraft.network.chat.Component;
 import org.intonico.anonymoustranslator.AICascadeManager;
 import org.intonico.anonymoustranslator.DynamicNumberMasker;
 import org.intonico.anonymoustranslator.GlossaryManager;
+import org.intonico.anonymoustranslator.IconPreserver;
 import org.intonico.anonymoustranslator.PlaceholderGuard;
 import org.intonico.anonymoustranslator.TranslationManager;
 
@@ -351,7 +352,7 @@ public class LiveEditScreen extends Screen {
             return;
         }
 
-        String finalValue = restoreMissingPuaIcons(line.originalText(), normalized);
+        String finalValue = IconPreserver.restoreMissingPuaIcons(line.originalText(), normalized);
         if (!finalValue.equals(line.currentTranslation()) || !TranslationManager.isManualOverride(line.cacheKey())) {
             TranslationManager.putManualOverride(line.cacheKey(), finalValue);
             TranslationManager.bumpLayoutGeneration();
@@ -393,29 +394,6 @@ public class LiveEditScreen extends Screen {
         this.setFocused(null);
         this.init();
         this.statusText = "§a✔ บันทึกรายการที่ " + prevNum + " แล้ว! (กำลังแก้รายการที่ " + (this.selectedIndex + 1) + ")";
-    }
-
-    private static String restoreMissingPuaIcons(String original, String edited) {
-        if (original == null || original.isEmpty()) return edited;
-        StringBuilder missing = new StringBuilder();
-        for (int i = 0; i < original.length(); ) {
-            int cp = original.codePointAt(i);
-            int n = Character.charCount(cp);
-            if (isPuaIcon(cp)) {
-                String glyph = new String(Character.toChars(cp));
-                if (!edited.contains(glyph)) {
-                    missing.append(glyph);
-                }
-            }
-            i += n;
-        }
-        return (missing.length() > 0) ? missing + " " + edited : edited;
-    }
-
-    private static boolean isPuaIcon(int cp) {
-        return (cp >= 0xE000 && cp <= 0xF8FF)
-                || (cp >= 0xF0000 && cp <= 0xFFFFD)
-                || (cp >= 0x100000 && cp <= 0x10FFFD);
     }
 
     private void shiftAllWidgets(int dx, int dy) {

@@ -25,6 +25,7 @@ public class GlossaryScreen extends Screen {
 
     private final Screen parent;
     private final ModWindowController window = new ModWindowController(UiLayoutManager.WIN_GLOSSARY, 332, 244, 286, 174);
+    private final ModWindowController.ScrollbarState scrollbar = new ModWindowController.ScrollbarState();
 
     private boolean suggestionMode = false;
     private List<TermRow> allRows = List.of();
@@ -34,6 +35,12 @@ public class GlossaryScreen extends Screen {
     private String selectedOriginalEn = null;
     private int listScroll = 0;
     private int maxListScroll = 0;
+
+    private boolean listDragging = false;
+    private boolean listDragMoved = false;
+    private int listDragStartY = 0;
+    private int listDragStartScroll = 0;
+    private int pendingClickIndex = -1;
 
     private String searchDraft = "";
     private String enDraft = "";
@@ -72,6 +79,13 @@ public class GlossaryScreen extends Screen {
 
     private int listTop() { return this.window.y() + 43; }
     private int listBottom() { return this.window.y() + this.window.height() - 82; }
+    private int listInnerX() { return this.window.x() + 8; }
+    private int listInnerW() { return Math.max(200, this.window.width() - 16); }
+    private int barTrackX() { return listInnerX() + listInnerW() - 7; }
+    private int barTrackY() { return listTop() + 2; }
+    private int barTrackW() { return 5; }
+    private int barTrackH() { return Math.max(16, (listBottom() - listTop()) - 4); }
+    private int totalListContentH() { return Math.max(1, this.filtered.size() * ROW_H); }
 
     @Override
     protected void init() {
@@ -160,6 +174,10 @@ public class GlossaryScreen extends Screen {
         this.selectedIndex = -1;
         this.selectedOriginalEn = null;
         this.listScroll = 0;
+        this.scrollbar.dragging = false;
+        this.listDragging = false;
+        this.listDragMoved = false;
+        this.pendingClickIndex = -1;
         this.statusText = "";
         reloadRows();
         this.clearWidgets();
@@ -191,6 +209,21 @@ public class GlossaryScreen extends Screen {
         if (this.listScroll > this.maxListScroll) {
             this.listScroll = this.maxListScroll;
         }
+    }
+
+    private void selectListRow(int idx) {
+        if (idx < 0 || idx >= filtered.size()) {
+            return;
+        }
+        TermRow row = filtered.get(idx);
+        this.selectedIndex = idx;
+        this.selectedOriginalEn = row.suggestion() ? null : row.en();
+        this.enDraft = row.en();
+        this.thDraft = row.th();
+        if (this.enBox != null) this.enBox.setValue(row.en());
+        if (this.thBox != null) this.thBox.setValue(row.th());
+        this.statusText = "";
+        updateButtonsState();
     }
 
     private void updateButtonsState() {
@@ -288,26 +321,33 @@ public class GlossaryScreen extends Screen {
         if (this.window.mouseClicked(mouseX, mouseY, button, this::relayoutWindow, this::onClose)) {
             return true;
         }
+        int top = listTop();
+        int bottom = listBottom();
+        int listH = Math.max(20, bottom - top);
+        int barScroll = this.scrollbar.handleMouseClicked(
+                mouseX, mouseY, button,
+                barTrackX(), barTrackY(), barTrackW(), barTrackH(),
+                this.listScroll, this.maxListScroll, totalListContentH(), listH
+        );
+        if (barScroll >= 0) {
+            this.listScroll = barScroll;
+            this.setFocused(null);
+            return true;
+        }
+
         if (button == 0) {
-            int innerX = this.window.x() + 8;
-            int innerW = Math.max(200, this.window.width() - 16);
-            int top = listTop();
-            int bottom = listBottom();
-            if (mouseX >= innerX && mouseX <= innerX + innerW - 4 && mouseY >= top && mouseY <= bottom) {
+            int innerX = listInnerX();
+            int rightBound = barTrackX() - 3;
+            if (mouseX >= innerX && mouseX < rightBound && mouseY >= top && mouseY <= bottom) {
                 int relY = (int) (mouseY - top) + this.listScroll;
                 int idx = relY / ROW_H;
-                if (idx >= 0 && idx < filtered.size()) {
-                    TermRow row = filtered.get(idx);
-                    this.selectedIndex = idx;
-                    this.selectedOriginalEn = row.suggestion() ? null : row.en();
-                    this.enDraft = row.en();
-                    this.thDraft = row.th();
-                    if (this.enBox != null) this.enBox.setValue(row.en());
-                    if (this.thBox != null) this.thBox.setValue(row.th());
-                    this.statusText = "";
-                    updateButtonsState();
-                    return true;
-                }
+                this.listDragging = true;
+                this.listDragMoved = false;
+                this.listDragStartY = (int) Math.round(mouseY);
+                this.listDragStartScroll = this.listScroll;
+                this.pendingClickIndex = (idx >= 0 && idx < filtered.size()) ? idx : -1;
+                this.setFocused(null);
+                return true;
             }
         }
         boolean handled = super.mouseClicked(mouseX, mouseY, button);
@@ -322,12 +362,46 @@ public class GlossaryScreen extends Screen {
         if (this.window.mouseDragged(mouseX, mouseY, button, this::shiftAllWidgets, this::relayoutWindow)) {
             return true;
         }
+        int listH = Math.max(20, listBottom() - listTop());
+        int barScroll = this.scrollbar.handleMouseDragged(
+                mouseY, button,
+                barTrackY(), barTrackH(),
+                this.maxListScroll, totalListContentH(), listH
+        );
+        if (barScroll >= 0) {
+            this.listScroll = barScroll;
+            return true;
+        }
+        if (button == 0 && this.listDragging) {
+            int dy = (int) Math.round(mouseY) - this.listDragStartY;
+            if (!this.listDragMoved && Math.abs(dy) > 4) {
+                this.listDragMoved = true;
+            }
+            if (this.listDragMoved && this.maxListScroll > 0) {
+                this.listScroll = Math.max(0, Math.min(this.maxListScroll, this.listDragStartScroll - dy));
+            }
+            return true;
+        }
         return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
     }
 
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
         if (this.window.mouseReleased(button)) {
+            return true;
+        }
+        if (this.scrollbar.handleMouseReleased(button)) {
+            return true;
+        }
+        if (button == 0 && this.listDragging) {
+            boolean wasClick = !this.listDragMoved;
+            int idx = this.pendingClickIndex;
+            this.listDragging = false;
+            this.listDragMoved = false;
+            this.pendingClickIndex = -1;
+            if (wasClick && idx >= 0 && idx < filtered.size()) {
+                selectListRow(idx);
+            }
             return true;
         }
         return super.mouseReleased(mouseX, mouseY, button);
@@ -365,11 +439,13 @@ public class GlossaryScreen extends Screen {
 
         int winX = this.window.x();
         int winW = this.window.width();
-        int innerX = winX + 8;
-        int innerW = Math.max(200, winW - 16);
+        int innerX = listInnerX();
+        int innerW = listInnerW();
         int top = listTop();
         int bottom = listBottom();
         int listH = Math.max(20, bottom - top);
+        int trackX = barTrackX();
+        int rowRight = (this.maxListScroll > 0) ? (trackX - 2) : (innerX + innerW - 2);
 
         TranslationManager.pushSkipLiterals();
         try {
@@ -383,18 +459,20 @@ public class GlossaryScreen extends Screen {
                         : "§7ยังไม่มีคำศัพท์ใน dictionary.json — พิมพ์เพิ่มด้านล่างได้เลย";
                 graphics.drawCenteredString(this.font, fitByWidth(this.font, emptyMsg, innerW - 12), winX + winW / 2, top + listH / 2 - 4, 0xCCCCCC);
             } else {
-                int halfTextW = Math.max(40, (innerW - 44) / 2);
+                int halfTextW = Math.max(40, ((rowRight - innerX) - 36) / 2);
                 int firstVisible = Math.max(0, this.listScroll / ROW_H);
                 int lastVisible = Math.min(filtered.size() - 1, (this.listScroll + listH) / ROW_H + 1);
                 for (int i = firstVisible; i <= lastVisible; i++) {
                     int rowY = top + i * ROW_H - this.listScroll;
                     TermRow item = filtered.get(i);
                     boolean isSel = (i == selectedIndex);
-                    boolean hovered = mouseX >= innerX && mouseX <= innerX + innerW - 5 && mouseY >= rowY && mouseY < rowY + ROW_H
+                    boolean hovered = !this.listDragMoved && !this.scrollbar.dragging
+                            && mouseX >= innerX && mouseX < rowRight
+                            && mouseY >= rowY && mouseY < rowY + ROW_H
                             && mouseY >= top && mouseY <= bottom;
 
                     int bg = isSel ? 0xAA3B2F12 : (hovered ? 0x66262018 : (i % 2 == 0 ? 0x33161B26 : 0x220E121A));
-                    graphics.fill(innerX + 1, rowY, innerX + innerW - 5, rowY + ROW_H - 1, bg);
+                    graphics.fill(innerX + 1, rowY, rowRight, rowY + ROW_H - 1, bg);
 
                     String tag = item.suggestion() ? "§e[+] " : "§b• ";
                     String line = tag + "§f" + fitByWidth(this.font, item.en(), halfTextW)
@@ -404,14 +482,12 @@ public class GlossaryScreen extends Screen {
             }
             graphics.disableScissor();
 
-            if (this.maxListScroll > 0) {
-                int trackX = innerX + innerW - 4;
-                int totalH = Math.max(1, filtered.size() * ROW_H);
-                int thumbH = Math.max(14, (listH * listH) / totalH);
-                int thumbY = top + ((listH - thumbH) * this.listScroll) / this.maxListScroll;
-                graphics.fill(trackX, top + 1, trackX + 3, bottom - 1, 0x33FFFFFF);
-                graphics.fill(trackX, thumbY, trackX + 3, thumbY + thumbH, 0xCCFBBF24);
-            }
+            this.scrollbar.render(
+                    graphics,
+                    trackX, barTrackY(), barTrackW(), barTrackH(),
+                    this.listScroll, this.maxListScroll, totalListContentH(), listH,
+                    mouseX, mouseY, 0xCCFBBF24
+            );
 
             int panelTop = bottom + 4;
             int enW = Math.round((innerW - 4) * 0.44f);

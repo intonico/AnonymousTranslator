@@ -67,8 +67,8 @@ public final class BilingualSearchManager {
     private static final Map<Class<?>, SearchableAccessor> SEARCHABLE_ACCESSORS = new ConcurrentHashMap<>();
     private static final Map<Class<?>, ElementAccessor> ELEMENT_ACCESSORS = new ConcurrentHashMap<>();
     private static final Map<Class<?>, IngredientAccessor> INGREDIENT_ACCESSORS = new ConcurrentHashMap<>();
+    private static final Map<Class<?>, Optional<Method>> REI_GET_VALUE_METHODS = new ConcurrentHashMap<>();
     private static volatile Method cachedGetIngredientMethod;
-    private static volatile Method cachedReiGetValueMethod;
 
     private BilingualSearchManager() {}
 
@@ -427,13 +427,19 @@ public final class BilingualSearchManager {
             return original;
         }
         try {
-            Method getValue = cachedReiGetValueMethod;
-            if (getValue == null) {
-                getValue = entryStack.getClass().getMethod("getValue");
-                getValue.setAccessible(true);
-                cachedReiGetValueMethod = getValue;
+            Optional<Method> getValueOpt = REI_GET_VALUE_METHODS.computeIfAbsent(entryStack.getClass(), cls -> {
+                try {
+                    Method m = cls.getMethod("getValue");
+                    m.setAccessible(true);
+                    return Optional.of(m);
+                } catch (NoSuchMethodException ignored) {
+                    return Optional.empty();
+                }
+            });
+            if (getValueOpt.isEmpty()) {
+                return original;
             }
-            Object value = getValue.invoke(entryStack);
+            Object value = getValueOpt.get().invoke(entryStack);
             String origLower = original.toLowerCase(Locale.ROOT);
             StringBuilder extra = new StringBuilder(original);
 

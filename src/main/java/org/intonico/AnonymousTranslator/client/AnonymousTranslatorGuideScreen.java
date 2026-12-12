@@ -1,5 +1,3 @@
-// --- START OF FILE main/java/org/intonico/anonymoustranslator/client/AnonymousTranslatorGuideScreen.java ---
-
 package org.intonico.anonymoustranslator.client;
 
 import java.util.ArrayList;
@@ -16,10 +14,16 @@ import org.intonico.anonymoustranslator.TranslationManager;
 public class AnonymousTranslatorGuideScreen extends Screen {
     private final Screen parent;
     private final ModWindowController window = new ModWindowController(UiLayoutManager.WIN_GUIDE, 344, 246, 286, 174);
+    private final ModWindowController.ScrollbarState scrollbar = new ModWindowController.ScrollbarState();
 
     private int page = 0;
     private int scrollOffset = 0;
     private int maxScroll = 0;
+    private int lastTotalH = 1;
+    private int lastViewH = 1;
+    private boolean contentDragging = false;
+    private int contentDragStartY = 0;
+    private int contentDragStartScroll = 0;
 
     private static final String[] TAB_TITLES = {
             "1. เริ่มต้น",
@@ -171,6 +175,7 @@ public class AnonymousTranslatorGuideScreen extends Screen {
                     "  §7• ใช้ได้กับทั้ง 5 หน้าต่าง: §fConfig, Guide, Browser, Glossary, Live Editor",
                     "  §7• §eลากแถบด้านบนสุด (Title Bar) §7เพื่อย้ายหน้าต่างไปด้านข้าง (เช่น ลาก Live Editor หลบไอเทมที่ชี้อยู่)",
                     "  §7• §eลากมุมขวาล่าง (◢) หรือขอบขวา/ล่าง §7เพื่อขยายกว้าง-สูงได้อิสระ — รายการคำแปลจะแสดงยาวขึ้นตามความกว้างจริง!",
+                    "  §7• §eคลิกซ้ายลาก Scrollbar หรือพื้นที่เนื้อหา §7เพื่อเลื่อนอ่านขึ้น-ลงได้นอกเหนือจากลูกกลิ้งเมาส์",
                     "  §7• ปุ่มมุมขวาบน: §b[⤢] §7สลับขนาดไว (ปกติ/กว้าง/เต็มจอ/เล็ก), §e[⌖] §7รีเซ็ตกลับกึ่งกลาง, §c[✕] §7ปิด",
                     "",
                     "§b3. ปรับความกว้าง Tooltip:",
@@ -229,6 +234,15 @@ public class AnonymousTranslatorGuideScreen extends Screen {
         this.parent = parent;
     }
 
+    private int boxX() { return this.window.x() + 8; }
+    private int boxY() { return this.window.y() + 56; }
+    private int boxW() { return Math.max(120, this.window.width() - 16); }
+    private int boxH() { return Math.max(44, this.window.height() - 85); }
+    private int barTrackX() { return boxX() + boxW() - 7; }
+    private int barTrackY() { return boxY() + 4; }
+    private int barTrackW() { return 5; }
+    private int barTrackH() { return Math.max(16, boxH() - 8); }
+
     @Override
     protected void init() {
         this.setFocused(null);
@@ -279,6 +293,8 @@ public class AnonymousTranslatorGuideScreen extends Screen {
         this.page = Math.max(0, Math.min(nextPage, PAGES.length - 1));
         this.scrollOffset = 0;
         this.maxScroll = 0;
+        this.scrollbar.dragging = false;
+        this.contentDragging = false;
         this.clearWidgets();
         this.setFocused(null);
         this.init();
@@ -305,6 +321,24 @@ public class AnonymousTranslatorGuideScreen extends Screen {
         if (this.window.mouseClicked(mouseX, mouseY, button, this::relayoutWindow, this::onClose)) {
             return true;
         }
+        int barScroll = this.scrollbar.handleMouseClicked(
+                mouseX, mouseY, button,
+                barTrackX(), barTrackY(), barTrackW(), barTrackH(),
+                this.scrollOffset, this.maxScroll, this.lastTotalH, this.lastViewH
+        );
+        if (barScroll >= 0) {
+            this.scrollOffset = barScroll;
+            return true;
+        }
+        if (button == 0 && this.maxScroll > 0
+                && mouseX >= boxX() && mouseX < boxX() + boxW()
+                && mouseY >= boxY() && mouseY < boxY() + boxH()) {
+            this.contentDragging = true;
+            this.contentDragStartY = (int) Math.round(mouseY);
+            this.contentDragStartScroll = this.scrollOffset;
+            this.setFocused(null);
+            return true;
+        }
         return super.mouseClicked(mouseX, mouseY, button);
     }
 
@@ -313,12 +347,33 @@ public class AnonymousTranslatorGuideScreen extends Screen {
         if (this.window.mouseDragged(mouseX, mouseY, button, this::shiftAllWidgets, this::relayoutWindow)) {
             return true;
         }
+        int barScroll = this.scrollbar.handleMouseDragged(
+                mouseY, button,
+                barTrackY(), barTrackH(),
+                this.maxScroll, this.lastTotalH, this.lastViewH
+        );
+        if (barScroll >= 0) {
+            this.scrollOffset = barScroll;
+            return true;
+        }
+        if (button == 0 && this.contentDragging && this.maxScroll > 0) {
+            int dy = (int) Math.round(mouseY) - this.contentDragStartY;
+            this.scrollOffset = Math.max(0, Math.min(this.maxScroll, this.contentDragStartScroll - dy));
+            return true;
+        }
         return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
     }
 
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
         if (this.window.mouseReleased(button)) {
+            return true;
+        }
+        if (this.scrollbar.handleMouseReleased(button)) {
+            return true;
+        }
+        if (button == 0 && this.contentDragging) {
+            this.contentDragging = false;
             return true;
         }
         return super.mouseReleased(mouseX, mouseY, button);
@@ -374,15 +429,10 @@ public class AnonymousTranslatorGuideScreen extends Screen {
                 mouseX, mouseY, 0xAA38BDF8
         );
 
-        int winX = this.window.x();
-        int winY = this.window.y();
-        int winW = this.window.width();
-        int winH = this.window.height();
-
-        int boxX = winX + 8;
-        int boxY = winY + 56;
-        int boxW = Math.max(120, winW - 16);
-        int boxH = Math.max(44, winH - 85);
+        int boxX = boxX();
+        int boxY = boxY();
+        int boxW = boxW();
+        int boxH = boxH();
 
         graphics.fill(boxX, boxY, boxX + boxW, boxY + boxH, 0x9910141E);
         graphics.renderOutline(boxX, boxY, boxW, boxH, 0xAA38BDF8);
@@ -390,7 +440,7 @@ public class AnonymousTranslatorGuideScreen extends Screen {
         TranslationManager.pushSkipLiterals();
         try {
             int textX = boxX + 7;
-            int maxLineW = Math.max(60, boxW - 18);
+            int maxLineW = Math.max(60, boxW - 22);
 
             List<FormattedCharSequence> linesToDraw = new ArrayList<>();
             int totalH = 0;
@@ -406,12 +456,14 @@ public class AnonymousTranslatorGuideScreen extends Screen {
             }
 
             int viewH = Math.max(16, boxH - 12);
+            this.lastTotalH = Math.max(1, totalH);
+            this.lastViewH = viewH;
             this.maxScroll = Math.max(0, totalH - viewH);
             if (this.scrollOffset > this.maxScroll) {
                 this.scrollOffset = this.maxScroll;
             }
 
-            graphics.enableScissor(boxX + 3, boxY + 3, boxX + boxW - 3, boxY + boxH - 3);
+            graphics.enableScissor(boxX + 3, boxY + 3, boxX + boxW - 10, boxY + boxH - 3);
             int textY = boxY + 6 - this.scrollOffset;
             for (FormattedCharSequence line : linesToDraw) {
                 if (textY >= boxY - 12 && textY <= boxY + boxH) {
@@ -423,15 +475,12 @@ public class AnonymousTranslatorGuideScreen extends Screen {
             }
             graphics.disableScissor();
 
-            if (this.maxScroll > 0) {
-                int barTrackX = boxX + boxW - 5;
-                int barTrackY = boxY + 5;
-                int barTrackH = boxH - 10;
-                int thumbH = Math.max(14, (barTrackH * viewH) / Math.max(1, totalH));
-                int thumbY = barTrackY + ((barTrackH - thumbH) * this.scrollOffset) / this.maxScroll;
-                graphics.fill(barTrackX, barTrackY, barTrackX + 3, barTrackY + barTrackH, 0x44FFFFFF);
-                graphics.fill(barTrackX, thumbY, barTrackX + 3, thumbY + thumbH, 0xCC38BDF8);
-            }
+            this.scrollbar.render(
+                    graphics,
+                    barTrackX(), barTrackY(), barTrackW(), barTrackH(),
+                    this.scrollOffset, this.maxScroll, this.lastTotalH, this.lastViewH,
+                    mouseX, mouseY, 0xCC38BDF8
+            );
         } finally {
             TranslationManager.popSkipLiterals();
         }

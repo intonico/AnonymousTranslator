@@ -34,10 +34,16 @@ public class AnonymousTranslatorConfigScreen extends Screen {
 
     private final Screen parent;
     private final ModWindowController window = new ModWindowController(UiLayoutManager.WIN_CONFIG, 308, 250, 286, 174);
+    private final ModWindowController.ScrollbarState scrollbar = new ModWindowController.ScrollbarState();
 
     private int activeTab = 0; // 0 = ทั่วไป, 1 = AI & Local AI, 2 = กรอง & เซิร์ฟ
     private int scrollOffset = 0;
     private int maxScroll = 0;
+    private boolean contentDragging = false;
+    private int contentDragStartY = 0;
+    private int contentDragStartScroll = 0;
+    private boolean resetArmed = false;
+    private boolean pendingHudReset = false;
     private String statusBanner = "";
 
     private boolean enabled;
@@ -119,6 +125,7 @@ public class AnonymousTranslatorConfigScreen extends Screen {
     private EditBox ignoredScreensBox;
     private Button testAiBtn;
     private Button detectModelsBtn;
+    private Button resetDefaultsBtn;
 
     private final List<AbstractWidget> fixedWidgets = new ArrayList<>();
     private final List<AbstractWidget> scrollableWidgets = new ArrayList<>();
@@ -182,6 +189,8 @@ public class AnonymousTranslatorConfigScreen extends Screen {
 
     private int scrollAreaTop() { return this.window.y() + 40; }
     private int scrollAreaBottom() { return this.window.y() + this.window.height() - 39; }
+    private int scrollbarTrackX() { return this.window.x() + this.window.width() - 10; }
+    private int scrollbarTrackW() { return 5; }
 
     @Override
     protected void init() {
@@ -209,7 +218,7 @@ public class AnonymousTranslatorConfigScreen extends Screen {
         addTabButton(innerX + (tabW + tabGap) * 2, tabY, innerW - (tabW + tabGap) * 2, "🛡 กรอง & เซิร์ฟ", 2);
 
         int contentRelBottom;
-        int scrollInnerW = Math.max(180, winW - 22);
+        int scrollInnerW = Math.max(180, winW - 24);
         if (activeTab == 0) {
             contentRelBottom = initGeneralTab(winX + 8, winY, scrollInnerW);
         } else if (activeTab == 1) {
@@ -228,11 +237,13 @@ public class AnonymousTranslatorConfigScreen extends Screen {
         applyScrollToWidgets();
 
         int footerY = winY + winH - 25;
-        int btnGap = 4;
-        int saveW = Math.round((innerW - btnGap * 3) * 0.34f);
-        int hudW = Math.round((innerW - btnGap * 3) * 0.22f);
-        int guideW = Math.round((innerW - btnGap * 3) * 0.20f);
-        int cancelW = innerW - saveW - hudW - guideW - btnGap * 3;
+        int btnGap = 3;
+        int availFooter = innerW - btnGap * 4;
+        int saveW = Math.round(availFooter * 0.25f);
+        int hudW = Math.round(availFooter * 0.17f);
+        int guideW = Math.round(availFooter * 0.19f);
+        int resetW = Math.round(availFooter * 0.20f);
+        int cancelW = availFooter - saveW - hudW - guideW - resetW;
 
         addFixedWidget(Button.builder(Component.literal("§a✔ บันทึก"), b -> saveAndClose())
                 .bounds(innerX, footerY, saveW, 18).build());
@@ -240,8 +251,12 @@ public class AnonymousTranslatorConfigScreen extends Screen {
                 .bounds(innerX + saveW + btnGap, footerY, hudW, 18).build());
         addFixedWidget(Button.builder(Component.literal("§e📖 คู่มือ"), b -> openGuide())
                 .bounds(innerX + saveW + hudW + btnGap * 2, footerY, guideW, 18).build());
+        this.resetDefaultsBtn = addFixedWidget(
+                Button.builder(Component.literal(this.resetArmed ? "§4§l✔ ยืนยัน?" : "§6↺ ค่าเดิม"), b -> handleResetDefaultsClick())
+                        .bounds(innerX + saveW + hudW + guideW + btnGap * 3, footerY, resetW, 18).build()
+        );
         addFixedWidget(Button.builder(Component.literal("§c✖ ยกเลิก"), b -> onClose())
-                .bounds(innerX + saveW + hudW + guideW + btnGap * 3, footerY, cancelW, 18).build());
+                .bounds(innerX + saveW + hudW + guideW + resetW + btnGap * 4, footerY, cancelW, 18).build());
     }
 
     private <T extends AbstractWidget> T addFixedWidget(T widget) {
@@ -265,11 +280,16 @@ public class AnonymousTranslatorConfigScreen extends Screen {
         int viewTop = scrollAreaTop();
         int viewBottom = scrollAreaBottom();
         int winY = this.window.y();
+        GuiEventListener focused = this.getFocused();
         for (int i = 0; i < scrollableWidgets.size(); i++) {
             AbstractWidget w = scrollableWidgets.get(i);
             int newY = winY + scrollableRelY.get(i) - this.scrollOffset;
             w.setY(newY);
             w.visible = (newY + w.getHeight() > viewTop) && (newY < viewBottom);
+            if (!w.visible && focused == w) {
+                this.setFocused(null);
+                focused = null;
+            }
         }
     }
 
@@ -297,9 +317,27 @@ public class AnonymousTranslatorConfigScreen extends Screen {
         }
         int viewTop = scrollAreaTop();
         int viewBottom = scrollAreaBottom();
+        int trackH = Math.max(20, viewBottom - viewTop);
+        int barScroll = this.scrollbar.handleMouseClicked(
+                mouseX, mouseY, button,
+                scrollbarTrackX(), viewTop, scrollbarTrackW(), trackH,
+                this.scrollOffset, this.maxScroll, trackH + this.maxScroll, trackH
+        );
+        if (barScroll >= 0) {
+            this.scrollOffset = barScroll;
+            applyScrollToWidgets();
+            return true;
+        }
+
         if (mouseY < viewTop || mouseY >= viewBottom) {
             for (AbstractWidget w : fixedWidgets) {
                 if (w.mouseClicked(mouseX, mouseY, button)) {
+                    if (w != this.resetDefaultsBtn && this.resetArmed) {
+                        this.resetArmed = false;
+                        if (this.resetDefaultsBtn != null) {
+                            this.resetDefaultsBtn.setMessage(Component.literal("§6↺ ค่าเดิม"));
+                        }
+                    }
                     if (this.minecraft != null && this.minecraft.screen == this && this.children().contains(w)) {
                         this.setFocused(w);
                         if (button == 0) {
@@ -312,9 +350,24 @@ public class AnonymousTranslatorConfigScreen extends Screen {
             this.setFocused(null);
             return false;
         }
+
+        if (this.resetArmed) {
+            this.resetArmed = false;
+            if (this.resetDefaultsBtn != null) {
+                this.resetDefaultsBtn.setMessage(Component.literal("§6↺ ค่าเดิม"));
+            }
+        }
+
         boolean handled = super.mouseClicked(mouseX, mouseY, button);
         if (!handled) {
             this.setFocused(null);
+            if (button == 0 && this.maxScroll > 0
+                    && mouseX >= this.window.x() + 4 && mouseX < this.window.x() + this.window.width() - 4) {
+                this.contentDragging = true;
+                this.contentDragStartY = (int) Math.round(mouseY);
+                this.contentDragStartScroll = this.scrollOffset;
+                return true;
+            }
         }
         return handled;
     }
@@ -324,12 +377,37 @@ public class AnonymousTranslatorConfigScreen extends Screen {
         if (this.window.mouseDragged(mouseX, mouseY, button, this::shiftAllWidgets, this::relayoutWindow)) {
             return true;
         }
+        int viewTop = scrollAreaTop();
+        int trackH = Math.max(20, scrollAreaBottom() - viewTop);
+        int barScroll = this.scrollbar.handleMouseDragged(
+                mouseY, button,
+                viewTop, trackH,
+                this.maxScroll, trackH + this.maxScroll, trackH
+        );
+        if (barScroll >= 0) {
+            this.scrollOffset = barScroll;
+            applyScrollToWidgets();
+            return true;
+        }
+        if (button == 0 && this.contentDragging && this.maxScroll > 0) {
+            int dy = (int) Math.round(mouseY) - this.contentDragStartY;
+            this.scrollOffset = Math.max(0, Math.min(this.maxScroll, this.contentDragStartScroll - dy));
+            applyScrollToWidgets();
+            return true;
+        }
         return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
     }
 
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
         if (this.window.mouseReleased(button)) {
+            return true;
+        }
+        if (this.scrollbar.handleMouseReleased(button)) {
+            return true;
+        }
+        if (button == 0 && this.contentDragging) {
+            this.contentDragging = false;
             return true;
         }
         return super.mouseReleased(mouseX, mouseY, button);
@@ -614,6 +692,88 @@ public class AnonymousTranslatorConfigScreen extends Screen {
         return (y + 22) - winY;
     }
 
+    private void handleResetDefaultsClick() {
+        if (!this.resetArmed) {
+            this.resetArmed = true;
+            if (this.resetDefaultsBtn != null) {
+                this.resetDefaultsBtn.setMessage(Component.literal("§4§l✔ ยืนยัน?"));
+            }
+            this.statusBanner = "§e⚠ กดอีกครั้งเพื่อคืนค่าตั้งต้นทั้งหมด (เก็บ API Key ไว้ | Shift+คลิก = ล้าง Key ด้วย)";
+            return;
+        }
+        boolean clearApiKeys = Screen.hasShiftDown();
+        resetDraftsToDefault(clearApiKeys);
+    }
+
+    private void resetDraftsToDefault(boolean clearApiKeys) {
+        syncFieldsFromBoxes();
+        AnonymousTranslatorConfig def = new AnonymousTranslatorConfig();
+        AICascadeManager.AIConfigFile aiDef = new AICascadeManager.AIConfigFile();
+
+        this.enabled = def.enabled;
+        this.bilingualTooltip = def.bilingualTooltip;
+        this.bilingualSearch = def.bilingualSearch;
+        this.translateLiterals = def.translateLiterals;
+        this.translateVanilla = def.translateVanilla;
+        this.maskDynamicNumbers = def.maskDynamicNumbers;
+        this.mergeTooltipSentences = def.mergeTooltipSentences;
+        this.showStatusHud = def.showStatusHud;
+        this.hudAvoidEffects = def.hudAvoidEffects;
+        this.safeScreenProtection = def.safeScreenProtection;
+        this.autoDetectSourceLanguage = def.autoDetectSourceLanguage;
+        this.translateWhileIndexing = def.translateWhileIndexing;
+        this.playNotificationSound = def.playNotificationSound;
+        this.showNotificationToast = def.showNotificationToast;
+        this.targetLanguage = safeStr(def.targetLanguage);
+        this.requestDelayMsStr = String.valueOf(def.requestDelayMs);
+        this.tooltipMaxWidthStr = String.valueOf(def.tooltipMaxWidth);
+        this.maxBatchSizeStr = String.valueOf(def.maxBatchSize);
+        this.ignoredModsCsv = String.join(", ", def.ignoredMods);
+        this.ignoredScreensCsv = String.join(", ", def.ignoredScreens);
+
+        this.serverSafeMode = def.serverSafeMode;
+        this.multiplayerChatMode = def.multiplayerChatMode;
+        this.translateScoreboard = def.translateScoreboard;
+        this.translateTabList = def.translateTabList;
+        this.translateBossBar = def.translateBossBar;
+        this.translateActionBar = def.translateActionBar;
+        this.translateSigns = def.translateSigns;
+        this.translateCustomItemNames = def.translateCustomItemNames;
+
+        this.enableAI = aiDef.enableAI;
+        this.translationTone = aiDef.translationTone;
+        this.enableLocalAI = aiDef.enableLocalAI;
+        this.localAiFirst = aiDef.localAiFirst;
+        this.geminiModel = safeStr(aiDef.geminiModel);
+        this.openaiModel = safeStr(aiDef.openaiModel);
+        this.openaiUrl = safeStr(aiDef.openaiApiUrl);
+        this.localAiUrl = safeStr(aiDef.localAiUrl);
+        this.localAiModel = safeStr(aiDef.localAiModel);
+        this.aiTimeoutSecondsStr = String.valueOf(aiDef.aiTimeoutSeconds);
+        this.localAiTimeoutSecondsStr = String.valueOf(aiDef.localAiTimeoutSeconds);
+        this.localBatchSizeStr = String.valueOf(aiDef.localBatchSize);
+        this.cloudBatchSizeStr = String.valueOf(aiDef.cloudBatchSize);
+
+        if (clearApiKeys) {
+            this.geminiKey = "";
+            this.openaiKey = "";
+            this.deeplKey = "";
+            this.localAiApiKey = "";
+        }
+
+        this.pendingHudReset = true;
+        this.resetArmed = false;
+        this.scrollOffset = 0;
+        clearBoxRefs();
+        this.clearWidgets();
+        this.setFocused(null);
+        this.init();
+
+        this.statusBanner = clearApiKeys
+                ? "§a↺ คืนค่าตั้งต้นทั้งหมด + ล้าง API Key แล้ว (กด '✔ บันทึก' เพื่อเซฟ)"
+                : "§a↺ คืนค่าตั้งต้นแล้ว (คง API Key เดิมไว้ — กด '✔ บันทึก' เพื่อเซฟ)";
+    }
+
     private String toneButtonLabel() {
         return switch (this.translationTone) {
             case "rpg" -> "โทน: §dRPG";
@@ -873,6 +1033,9 @@ public class AnonymousTranslatorConfigScreen extends Screen {
         syncFieldsFromBoxes();
         this.activeTab = nextTab;
         this.scrollOffset = 0;
+        this.scrollbar.dragging = false;
+        this.contentDragging = false;
+        this.resetArmed = false;
         this.statusBanner = "";
         this.clearWidgets();
         this.setFocused(null);
@@ -923,6 +1086,7 @@ public class AnonymousTranslatorConfigScreen extends Screen {
         this.ignoredScreensBox = null;
         this.testAiBtn = null;
         this.detectModelsBtn = null;
+        this.resetDefaultsBtn = null;
     }
 
     private AICascadeManager.AIConfigFile buildCandidateAiConfig() {
@@ -964,6 +1128,13 @@ public class AnonymousTranslatorConfigScreen extends Screen {
         cfg.mergeTooltipSentences = this.mergeTooltipSentences;
         cfg.showStatusHud = this.showStatusHud;
         cfg.hudAvoidEffects = this.hudAvoidEffects;
+        if (this.pendingHudReset) {
+            cfg.hudAnchor = "TOP_RIGHT";
+            cfg.hudOffsetX = 6;
+            cfg.hudOffsetY = 6;
+            cfg.hudScale = 1.0f;
+            this.pendingHudReset = false;
+        }
         cfg.safeScreenProtection = this.safeScreenProtection;
         cfg.autoDetectSourceLanguage = this.autoDetectSourceLanguage;
         cfg.translateWhileIndexing = this.translateWhileIndexing;
@@ -1147,15 +1318,13 @@ public class AnonymousTranslatorConfigScreen extends Screen {
             }
             graphics.disableScissor();
 
-            if (this.maxScroll > 0) {
-                int trackX = winX + winW - 7;
-                int trackH = Math.max(20, viewBottom - viewTop);
-                int totalH = trackH + this.maxScroll;
-                int thumbH = Math.max(14, (trackH * trackH) / Math.max(1, totalH));
-                int thumbY = viewTop + ((trackH - thumbH) * this.scrollOffset) / this.maxScroll;
-                graphics.fill(trackX, viewTop, trackX + 3, viewBottom, 0x33FFFFFF);
-                graphics.fill(trackX, thumbY, trackX + 3, thumbY + thumbH, 0xCC38BDF8);
-            }
+            int trackH = Math.max(20, viewBottom - viewTop);
+            this.scrollbar.render(
+                    graphics,
+                    scrollbarTrackX(), viewTop, scrollbarTrackW(), trackH,
+                    this.scrollOffset, this.maxScroll, trackH + this.maxScroll, trackH,
+                    mouseX, mouseY, 0xCC38BDF8
+            );
 
             if (this.statusBanner != null && !this.statusBanner.isBlank()) {
                 String fitted = this.font.plainSubstrByWidth(this.statusBanner, Math.max(40, winW - 16));

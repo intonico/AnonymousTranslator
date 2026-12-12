@@ -2,6 +2,7 @@ package org.intonico.anonymoustranslator.mixin.client;
 
 import net.minecraft.client.Minecraft;
 import org.intonico.anonymoustranslator.AnonymousTranslatorConfig;
+import org.intonico.anonymoustranslator.ModFilterManager;
 import org.intonico.anonymoustranslator.MultiplayerGuard;
 import org.intonico.anonymoustranslator.TranslationManager;
 import org.intonico.anonymoustranslator.client.AnonymousTranslatorKeybinds;
@@ -17,6 +18,9 @@ public class MinecraftClientMixin {
 
     @Unique
     private boolean anonymoustranslator$wasPeeking = false;
+
+    @Unique
+    private boolean anonymoustranslator$wasScreenProtected = false;
 
     @Inject(method = "runTick", at = @At("HEAD"))
     private void anonymoustranslator$resetWrap(CallbackInfo ci) {
@@ -34,5 +38,11 @@ public class MinecraftClientMixin {
             this.anonymoustranslator$wasPeeking = peeking;
             TranslationManager.bumpLayoutGeneration();
         }
+
+        boolean screenProtected = ModFilterManager.isCurrentScreenProtected();
+        if (this.anonymoustranslator$wasScreenProtected && !screenProtected) {
+            TranslationManager.bumpLayoutGeneration();
+        }
+        this.anonymoustranslator$wasScreenProtected = screenProtected;
     }
 }
