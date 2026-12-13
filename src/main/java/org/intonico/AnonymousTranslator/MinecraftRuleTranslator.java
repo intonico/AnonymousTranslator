@@ -11,6 +11,8 @@ import java.util.regex.Pattern;
 public final class MinecraftRuleTranslator {
 
     private static final Map<String, String> MATERIALS = new LinkedHashMap<>();
+    private static final Map<String, String> WOODS = new LinkedHashMap<>();
+    private static final Map<String, String> STONES = new LinkedHashMap<>();
     private static final Map<String, String> MOBS = new LinkedHashMap<>();
     private static final Map<String, String> EXACT_PHRASES = new LinkedHashMap<>();
 
@@ -110,6 +112,88 @@ public final class MinecraftRuleTranslator {
         MATERIALS.put("netherite scrap", "เศษเนเธอไรต์");
         MATERIALS.put("ancient debris", "เศษซากโบราณ");
 
+        // Wood types
+        WOODS.put("oak", "ไม้โอ๊ก");
+        WOODS.put("spruce", "ไม้สปรูซ");
+        WOODS.put("birch", "ไม้เบิร์ช");
+        WOODS.put("jungle", "ไม้จังเกิล");
+        WOODS.put("acacia", "ไม้อะคาเซีย");
+        WOODS.put("dark oak", "ไม้โอ๊กเข้ม");
+        WOODS.put("mangrove", "ไม้โกงกาง");
+        WOODS.put("cherry", "ไม้ซากุระ");
+        WOODS.put("bamboo", "ไม้ไผ่");
+        WOODS.put("crimson", "ไม้คริมสัน");
+        WOODS.put("warped", "ไม้วาร์ป");
+        WOODS.put("pale oak", "ไม้โอ๊กซีด");
+        WOODS.put("rubberwood", "ไม้ยางพารา");
+        WOODS.put("mahogany", "ไม้มะฮอกกานี");
+        WOODS.put("redwood", "ไม้เรดวูด");
+        WOODS.put("walnut", "ไม้วอลนัท");
+        WOODS.put("willow", "ไม้หลิว");
+
+        // Building stones & masonry
+        STONES.put("stone", "หิน");
+        STONES.put("cobblestone", "หินหยาบ");
+        STONES.put("mossy cobblestone", "หินหยาบมีมอสส์");
+        STONES.put("smooth stone", "หินเรียบ");
+        STONES.put("stone brick", "อิฐหิน");
+        STONES.put("stone bricks", "อิฐหิน");
+        STONES.put("mossy stone brick", "อิฐหินมีมอสส์");
+        STONES.put("mossy stone bricks", "อิฐหินมีมอสส์");
+        STONES.put("deepslate", "หินชนวนลึก");
+        STONES.put("cobbled deepslate", "หินชนวนลึกหยาบ");
+        STONES.put("polished deepslate", "หินชนวนลึกขัดเงา");
+        STONES.put("deepslate brick", "อิฐหินชนวนลึก");
+        STONES.put("deepslate bricks", "อิฐหินชนวนลึก");
+        STONES.put("deepslate tile", "กระเบื้องหินชนวนลึก");
+        STONES.put("deepslate tiles", "กระเบื้องหินชนวนลึก");
+        STONES.put("blackstone", "หินดำ");
+        STONES.put("polished blackstone", "หินดำขัดเงา");
+        STONES.put("polished blackstone brick", "อิฐหินดำขัดเงา");
+        STONES.put("polished blackstone bricks", "อิฐหินดำขัดเงา");
+        STONES.put("sandstone", "หินทราย");
+        STONES.put("smooth sandstone", "หินทรายเรียบ");
+        STONES.put("cut sandstone", "หินทรายตัด");
+        STONES.put("red sandstone", "หินทรายแดง");
+        STONES.put("smooth red sandstone", "หินทรายแดงเรียบ");
+        STONES.put("cut red sandstone", "หินทรายแดงตัด");
+        STONES.put("prismarine", "พรีสมารีน");
+        STONES.put("prismarine brick", "อิฐพรีสมารีน");
+        STONES.put("prismarine bricks", "อิฐพรีสมารีน");
+        STONES.put("dark prismarine", "พรีสมารีนเข้ม");
+        STONES.put("end stone", "หินดิเอนด์");
+        STONES.put("end stone brick", "อิฐหินดิเอนด์");
+        STONES.put("end stone bricks", "อิฐหินดิเอนด์");
+        STONES.put("nether brick", "อิฐเนเธอร์");
+        STONES.put("nether bricks", "อิฐเนเธอร์");
+        STONES.put("red nether brick", "อิฐเนเธอร์แดง");
+        STONES.put("red nether bricks", "อิฐเนเธอร์แดง");
+        STONES.put("mud brick", "อิฐโคลน");
+        STONES.put("mud bricks", "อิฐโคลน");
+        STONES.put("purpur", "เพอร์เพอร์");
+        STONES.put("basalt", "หินบะซอลต์");
+        STONES.put("smooth basalt", "หินบะซอลต์เรียบ");
+        STONES.put("polished basalt", "หินบะซอลต์ขัดเงา");
+        STONES.put("tuff", "หินทัฟฟ์");
+        STONES.put("polished tuff", "หินทัฟฟ์ขัดเงา");
+        STONES.put("tuff brick", "อิฐหินทัฟฟ์");
+        STONES.put("tuff bricks", "อิฐหินทัฟฟ์");
+        STONES.put("andesite", "หินแอนดีไซต์");
+        STONES.put("polished andesite", "หินแอนดีไซต์ขัดเงา");
+        STONES.put("diorite", "หินไดออไรต์");
+        STONES.put("polished diorite", "หินไดออไรต์ขัดเงา");
+        STONES.put("granite", "หินแกรนิต");
+        STONES.put("polished granite", "หินแกรนิตขัดเงา");
+        STONES.put("quartz", "ควอตซ์");
+        STONES.put("smooth quartz", "ควอตซ์เรียบ");
+        STONES.put("obsidian", "ออบซิเดียน");
+        STONES.put("brick", "อิฐ");
+        STONES.put("bricks", "อิฐ");
+        STONES.put("calcite", "แคลไซต์");
+        STONES.put("dripstone", "หินงอกหินย้อย");
+        STONES.put("terracotta", "ดินเผา");
+        STONES.put("cut copper", "ทองแดงตัด");
+
         // Mobs
         MOBS.put("creeper", "ครีปเปอร์");
         MOBS.put("creepers", "ครีปเปอร์");
@@ -183,6 +267,11 @@ public final class MinecraftRuleTranslator {
         EXACT_PHRASES.put("hold [shift] for summary", "กด [Shift] ค้างเพื่อดูสรุป");
         EXACT_PHRASES.put("hold ctrl for more info", "กด Ctrl ค้างเพื่อดูข้อมูลเพิ่มเติม");
         EXACT_PHRASES.put("hold [ctrl] for more info", "กด [Ctrl] ค้างเพื่อดูข้อมูลเพิ่มเติม");
+        EXACT_PHRASES.put("sneak + right-click", "ย่อง + คลิกขวา");
+        EXACT_PHRASES.put("shift + right-click", "กด Shift + คลิกขวา");
+        EXACT_PHRASES.put("shift-right-click", "กด Shift + คลิกขวา");
+        EXACT_PHRASES.put("sneak + left-click", "ย่อง + คลิกซ้าย");
+        EXACT_PHRASES.put("shift + left-click", "กด Shift + คลิกซ้าย");
         EXACT_PHRASES.put("when in main hand:", "เมื่อถือในมือหลัก:");
         EXACT_PHRASES.put("when in off hand:", "เมื่อถือในมือรอง:");
         EXACT_PHRASES.put("when on head:", "เมื่อสวมบนศีรษะ:");
@@ -203,6 +292,26 @@ public final class MinecraftRuleTranslator {
         EXACT_PHRASES.put("overworld", "โอเวอร์เวิลด์");
         EXACT_PHRASES.put("the nether", "เนเธอร์");
         EXACT_PHRASES.put("the end", "ดิเอนด์");
+        EXACT_PHRASES.put("energy stored", "พลังงานที่เก็บไว้");
+        EXACT_PHRASES.put("fluid stored", "ของเหลวที่เก็บไว้");
+        EXACT_PHRASES.put("no fluid", "ไม่มีของเหลว");
+        EXACT_PHRASES.put("empty", "ว่างเปล่า");
+        EXACT_PHRASES.put("enabled", "เปิดใช้งาน");
+        EXACT_PHRASES.put("disabled", "ปิดใช้งาน");
+        EXACT_PHRASES.put("active", "กำลังทำงาน");
+        EXACT_PHRASES.put("inactive", "ไม่ทำงาน");
+        EXACT_PHRASES.put("always active", "ทำงานตลอดเวลา");
+        EXACT_PHRASES.put("redstone control", "ควบคุมด้วยเรดสโตน");
+        EXACT_PHRASES.put("side config", "ตั้งค่าด้าน");
+        EXACT_PHRASES.put("side configuration", "ตั้งค่าด้าน");
+        EXACT_PHRASES.put("auto-output", "ส่งออกอัตโนมัติ");
+        EXACT_PHRASES.put("auto-input", "นำเข้าอัตโนมัติ");
+        EXACT_PHRASES.put("iron bars", "ลูกกรงเหล็ก");
+        EXACT_PHRASES.put("copper bars", "ลูกกรงทองแดง");
+        EXACT_PHRASES.put("iron door", "ประตูเหล็ก");
+        EXACT_PHRASES.put("iron trapdoor", "ประตูกลเหล็ก");
+        EXACT_PHRASES.put("copper door", "ประตูทองแดง");
+        EXACT_PHRASES.put("copper trapdoor", "ประตูกลทองแดง");
     }
 
     private MinecraftRuleTranslator() {}
@@ -236,6 +345,9 @@ public final class MinecraftRuleTranslator {
         }
         if (hit == null) {
             hit = tryCompoundItemOrBlock(lower);
+        }
+        if (hit == null) {
+            hit = tryBuildingBlock(lower);
         }
         if (hit == null) {
             return null;
@@ -419,10 +531,60 @@ public final class MinecraftRuleTranslator {
         return null;
     }
 
+    private static String tryBuildingBlock(String lower) {
+        if (lower.startsWith("stripped ")) {
+            String rest = lower.substring("stripped ".length());
+            if (rest.endsWith(" log")) {
+                String w = WOODS.get(rest.substring(0, rest.length() - " log".length()));
+                if (w != null) return "ท่อน" + w + "ปอกเปลือก";
+            }
+            if (rest.endsWith(" wood")) {
+                String w = WOODS.get(rest.substring(0, rest.length() - " wood".length()));
+                if (w != null) return w + "ปอกเปลือก";
+            }
+        }
+
+        String res;
+        if ((res = matchMapSuffix(lower, WOODS, " planks", "แผ่น")) != null) return res;
+        if ((res = matchMapSuffix(lower, WOODS, " log", "ท่อน")) != null) return res;
+        if ((res = matchMapSuffix(lower, WOODS, " leaves", "ใบ")) != null) return res;
+        if ((res = matchMapSuffix(lower, WOODS, " sapling", "ต้นกล้า")) != null) return res;
+        if ((res = matchMapSuffix(lower, WOODS, " chest boat", "เรือติดหีบ")) != null) return res;
+        if ((res = matchMapSuffix(lower, WOODS, " boat", "เรือ")) != null) return res;
+        if ((res = matchMapSuffix(lower, WOODS, " hanging sign", "ป้ายแขวน")) != null) return res;
+        if ((res = matchMapSuffix(lower, WOODS, " sign", "ป้าย")) != null) return res;
+        if ((res = matchMapSuffix(lower, WOODS, " trapdoor", "ประตูกล")) != null) return res;
+        if ((res = matchMapSuffix(lower, WOODS, " door", "ประตู")) != null) return res;
+        if ((res = matchMapSuffix(lower, WOODS, " fence gate", "ประตูรั้ว")) != null) return res;
+        if ((res = matchMapSuffix(lower, WOODS, " fence", "รั้ว")) != null) return res;
+        if ((res = matchMapSuffix(lower, WOODS, " stairs", "บันได")) != null) return res;
+        if ((res = matchMapSuffix(lower, WOODS, " slab", "แผ่นพื้น")) != null) return res;
+        if ((res = matchMapSuffix(lower, WOODS, " pressure plate", "แป้นเหยียบ")) != null) return res;
+        if ((res = matchMapSuffix(lower, WOODS, " button", "ปุ่ม")) != null) return res;
+
+        if ((res = matchMapSuffix(lower, STONES, " stairs", "บันได")) != null) return res;
+        if ((res = matchMapSuffix(lower, STONES, " slab", "แผ่นพื้น")) != null) return res;
+        if ((res = matchMapSuffix(lower, STONES, " wall", "กำแพง")) != null) return res;
+        if ((res = matchMapSuffix(lower, STONES, " pillar", "เสา")) != null) return res;
+
+        if ("stone button".equals(lower)) return "ปุ่มหิน";
+        if ("stone pressure plate".equals(lower)) return "แป้นเหยียบหิน";
+        if ("polished blackstone button".equals(lower)) return "ปุ่มหินดำขัดเงา";
+        if ("polished blackstone pressure plate".equals(lower)) return "แป้นเหยียบหินดำขัดเงา";
+
+        return null;
+    }
+
     private static String matchSuffix(String lower, String suffix, String thaiPrefix) {
         if (!lower.endsWith(suffix)) return null;
         String mat = MATERIALS.get(lower.substring(0, lower.length() - suffix.length()));
         return (mat == null) ? null : (thaiPrefix + mat);
+    }
+
+    private static String matchMapSuffix(String lower, Map<String, String> map, String suffix, String thaiPrefix) {
+        if (!lower.endsWith(suffix)) return null;
+        String val = map.get(lower.substring(0, lower.length() - suffix.length()));
+        return (val == null) ? null : (thaiPrefix + val);
     }
 
     private static boolean isThaiTarget(String targetLang) {

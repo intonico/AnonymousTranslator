@@ -13,6 +13,8 @@ import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 public class JeiCompatMixinPlugin implements IMixinConfigPlugin {
     private static final String BILINGUAL_SEARCH_OWNER = "org/intonico/anonymoustranslator/client/BilingualSearchManager";
     private static final String COLLECTION_RET = ")Ljava/util/Collection;";
+    private static final String SET_RET = ")Ljava/util/Set;";
+    private static final String LIST_RET = ")Ljava/util/List;";
 
     @Override
     public void onLoad(String mixinPackage) {}
@@ -58,9 +60,13 @@ public class JeiCompatMixinPlugin implements IMixinConfigPlugin {
             }
         } else if (mixinClassName.endsWith(".JeiPrefixedSearchableMixin")) {
             for (MethodNode mn : targetClass.methods) {
-                if (hasOwnHandlerCall(mn, targetClass.name, "anonymoustranslator$beforeGetStrings")) {
-                    if (mn.desc != null && mn.desc.endsWith(COLLECTION_RET)) {
-                        injectEndJeiGetStringsBeforeAReturn(mn);
+                if (hasOwnHandlerCall(mn, targetClass.name, "anonymoustranslator$beforeGetStrings") && mn.desc != null) {
+                    if (mn.desc.endsWith(COLLECTION_RET)) {
+                        injectEndJeiGetStringsBeforeAReturn(mn, "endJeiGetStrings", "(Ljava/util/Collection;)Ljava/util/Collection;");
+                    } else if (mn.desc.endsWith(SET_RET)) {
+                        injectEndJeiGetStringsBeforeAReturn(mn, "endJeiGetStringsSet", "(Ljava/util/Collection;)Ljava/util/Set;");
+                    } else if (mn.desc.endsWith(LIST_RET)) {
+                        injectEndJeiGetStringsBeforeAReturn(mn, "endJeiGetStringsList", "(Ljava/util/Collection;)Ljava/util/List;");
                     } else {
                         injectStaticBeforeReturns(mn, "cancelJeiGetStrings", "()V");
                     }
@@ -100,15 +106,15 @@ public class JeiCompatMixinPlugin implements IMixinConfigPlugin {
         }
     }
 
-    private static void injectEndJeiGetStringsBeforeAReturn(MethodNode mn) {
+    private static void injectEndJeiGetStringsBeforeAReturn(MethodNode mn, String methodName, String methodDesc) {
         for (AbstractInsnNode insn = mn.instructions.getFirst(); insn != null; ) {
             AbstractInsnNode next = insn.getNext();
             if (insn.getOpcode() == Opcodes.ARETURN) {
                 mn.instructions.insertBefore(insn, new MethodInsnNode(
                         Opcodes.INVOKESTATIC,
                         BILINGUAL_SEARCH_OWNER,
-                        "endJeiGetStrings",
-                        "(Ljava/util/Collection;)Ljava/util/Collection;",
+                        methodName,
+                        methodDesc,
                         false
                 ));
             }

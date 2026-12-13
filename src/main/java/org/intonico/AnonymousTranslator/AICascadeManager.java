@@ -1,3 +1,5 @@
+// --- START OF FILE main/java/org/intonico/anonymoustranslator/AICascadeManager.java ---
+
 package org.intonico.anonymoustranslator;
 
 import com.google.gson.Gson;
@@ -79,6 +81,7 @@ public class AICascadeManager {
     public static class AIConfigFile {
         public boolean enableAI = true;
         public String translationTone = "balanced"; // balanced, rpg, tech, bilingual
+        public boolean preferLlmOverDeepL = true;
         public int aiTimeoutSeconds = 15;
         public int localBatchSize = 6;
         public int cloudBatchSize = 20;
@@ -199,10 +202,14 @@ public class AICascadeManager {
                     || !rawJson.contains("localBatchSize")
                     || !rawJson.contains("cloudBatchSize")
                     || !rawJson.contains("translationTone")
+                    || !rawJson.contains("preferLlmOverDeepL")
                     || !rawJson.contains("openaiApiUrl")
                     || !rawJson.contains("openaiModel");
 
             loaded.translationTone = normalizeTone(loaded.translationTone);
+            if (!rawJson.contains("preferLlmOverDeepL")) {
+                loaded.preferLlmOverDeepL = true;
+            }
             if (loaded.aiTimeoutSeconds <= 0) {
                 loaded.aiTimeoutSeconds = 15;
                 dirty = true;
@@ -389,7 +396,7 @@ public class AICascadeManager {
                 rawResult = callLocalAI(cfg, aiEntries, targetLang, glossaryHints, true).translations();
             }
 
-            if (!hasAnyResult(rawResult) && isKeyAvailable("deepl", cfg.deeplApiKey, true)) {
+            if (!hasAnyResult(rawResult) && !cfg.preferLlmOverDeepL && isKeyAvailable("deepl", cfg.deeplApiKey, true)) {
                 fallbackPreps = buildFallbackPreps(rawTexts, targetLang);
                 fallbackTexts = extractFallbackTexts(fallbackPreps);
                 List<String> deeplOut = callDeepL(cfg, fallbackTexts, targetLang, true).translations();
@@ -405,6 +412,16 @@ public class AICascadeManager {
 
             if (!hasAnyResult(rawResult) && isOpenAIAvailable(cfg, true)) {
                 rawResult = callOpenAI(cfg, aiEntries, targetLang, glossaryHints, true).translations();
+            }
+
+            if (!hasAnyResult(rawResult) && cfg.preferLlmOverDeepL && isKeyAvailable("deepl", cfg.deeplApiKey, true)) {
+                fallbackPreps = buildFallbackPreps(rawTexts, targetLang);
+                fallbackTexts = extractFallbackTexts(fallbackPreps);
+                List<String> deeplOut = callDeepL(cfg, fallbackTexts, targetLang, true).translations();
+                if (hasAnyResult(deeplOut)) {
+                    rawResult = deeplOut;
+                    Arrays.fill(usedFallbackTokens, true);
+                }
             }
 
             if (!hasAnyResult(rawResult) && !cfg.localAiFirst && isLocalAvailable(cfg, true)) {
@@ -726,7 +743,7 @@ public class AICascadeManager {
             }
         }
 
-        if (cfg.deeplApiKey != null && !cfg.deeplApiKey.isBlank()) {
+        if (!cfg.preferLlmOverDeepL && cfg.deeplApiKey != null && !cfg.deeplApiKey.isBlank()) {
             AttemptOutcome out = callDeepL(cfg, List.of(rawSample), targetLang, false);
             if (hasAnyResult(out.translations())) {
                 String label = attemptedErrors.isEmpty() ? "DeepL" : "DeepL (ตัวหลักขัดข้อง)";
@@ -754,6 +771,16 @@ public class AICascadeManager {
                 return new ProviderTestResult(true, label, trans, "", System.currentTimeMillis() - totalStart);
             }
             attemptedErrors.add("OpenAI: " + nonEmptyError(out.errorReason()));
+        }
+
+        if (cfg.preferLlmOverDeepL && cfg.deeplApiKey != null && !cfg.deeplApiKey.isBlank()) {
+            AttemptOutcome out = callDeepL(cfg, List.of(rawSample), targetLang, false);
+            if (hasAnyResult(out.translations())) {
+                String label = attemptedErrors.isEmpty() ? "DeepL" : "DeepL [สำรอง]";
+                String trans = ThaiPostProcessor.polish(rawSample, PlaceholderGuard.cleanup(out.translations().get(0)), targetLang);
+                return new ProviderTestResult(true, label, trans, "", System.currentTimeMillis() - totalStart);
+            }
+            attemptedErrors.add("DeepL: " + nonEmptyError(out.errorReason()));
         }
 
         if (!cfg.localAiFirst && cfg.enableLocalAI) {
@@ -1135,7 +1162,6 @@ public class AICascadeManager {
             String key = (cfg.geminiApiKey == null) ? "" : cfg.geminiApiKey.trim();
             if (key.isEmpty()) return new AttemptOutcome(null, "ยังไม่ได้ใส่ API Key");
 
-            JsonObject payload = buildGeminiPayload(cfg, entries, targetLang, glossaryHints);
             String url = "https://generativelanguage.googleapis.com/v1beta/models/"
                     + URLEncoder.encode(model, StandardCharsets.UTF_8)
                     + ":generateContent";
@@ -1146,15 +1172,14 @@ public class AICascadeManager {
                 return new AttemptOutcome(null, "ชื่อโมเดลมีรูปแบบไม่ถูกต้อง");
             }
 
-            HttpRequest req = HttpRequest.newBuilder()
-                    .uri(uri)
-                    .timeout(Duration.ofSeconds(cloudTimeoutSec(cfg)))
-                    .header("Content-Type", "application/json")
-                    .header("x-goog-api-key", key)
-                    .POST(HttpRequest.BodyPublishers.ofString(payload.toString()))
-                    .build();
+            String recommendedThinking = resolveGeminiThinkingLevel(model);
+            JsonObject payload = buildGeminiPayload(cfg, entries, targetLang, glossaryHints, recommendedThinking);
+            HttpResponse<String> res = sendGeminiPost(uri, key, payload, cloudTimeoutSec(cfg));
+            if (res.statusCode() == 400 && recommendedThinking != null) {
+                JsonObject fallbackPayload = buildGeminiPayload(cfg, entries, targetLang, glossaryHints, null);
+                res = sendGeminiPost(uri, key, fallbackPayload, cloudTimeoutSec(cfg));
+            }
 
-            HttpResponse<String> res = CLOUD_CLIENT.send(req, HttpResponse.BodyHandlers.ofString());
             if (res.statusCode() == 200) {
                 String rawText = extractGeminiText(res.body());
                 List<String> parsed = parseJsonBatchResponse(rawText, entries.size());
@@ -1204,8 +1229,33 @@ public class AICascadeManager {
         }
     }
 
+    private static HttpResponse<String> sendGeminiPost(URI uri, String key, JsonObject payload, int timeoutSec) throws Exception {
+        HttpRequest req = HttpRequest.newBuilder()
+                .uri(uri)
+                .timeout(Duration.ofSeconds(timeoutSec))
+                .header("Content-Type", "application/json")
+                .header("x-goog-api-key", key)
+                .POST(HttpRequest.BodyPublishers.ofString(payload.toString()))
+                .build();
+        return CLOUD_CLIENT.send(req, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static String resolveGeminiThinkingLevel(String model) {
+        if (model == null) return null;
+        String lower = model.trim().toLowerCase(Locale.ROOT);
+        if (lower.startsWith("gemini-3.5-flash")
+                || lower.startsWith("gemini-3.6-flash")
+                || lower.startsWith("gemini-3.1-flash-lite")) {
+            return "MINIMAL";
+        }
+        if (lower.startsWith("gemini-3.") || lower.startsWith("gemini-4")) {
+            return "LOW";
+        }
+        return null;
+    }
+
     private static JsonObject buildGeminiPayload(
-            AIConfigFile cfg, List<TranslationEntry> entries, String targetLang, String glossaryHints
+            AIConfigFile cfg, List<TranslationEntry> entries, String targetLang, String glossaryHints, String thinkingLevel
     ) {
         JsonObject sysPart = new JsonObject();
         sysPart.addProperty("text", buildSystemPrompt(cfg, targetLang, glossaryHints));
@@ -1261,6 +1311,11 @@ public class AICascadeManager {
         generationConfig.addProperty("temperature", 0.2);
         generationConfig.addProperty("responseMimeType", "application/json");
         generationConfig.add("responseSchema", responseSchema);
+        if (thinkingLevel != null) {
+            JsonObject thinkingConfig = new JsonObject();
+            thinkingConfig.addProperty("thinkingLevel", thinkingLevel);
+            generationConfig.add("thinkingConfig", thinkingConfig);
+        }
 
         JsonObject payload = new JsonObject();
         payload.add("systemInstruction", systemInstruction);
@@ -1528,7 +1583,7 @@ public class AICascadeManager {
         return COMPACT_GSON.toJson(root);
     }
 
-    private static List<String> parseJsonBatchResponse(String rawText, int expectedSize) {
+    static List<String> parseJsonBatchResponse(String rawText, int expectedSize) {
         if (rawText == null || rawText.isBlank() || expectedSize <= 0) return null;
 
         String jsonSlice = extractJsonSlice(rawText);
@@ -1642,7 +1697,7 @@ public class AICascadeManager {
         }
     }
 
-    private static String extractJsonSlice(String rawText) {
+    static String extractJsonSlice(String rawText) {
         String cleaned = THINK_BLOCK.matcher(rawText).replaceAll("").trim();
 
         int closeThink = cleaned.toLowerCase(Locale.ROOT).lastIndexOf("</think>");

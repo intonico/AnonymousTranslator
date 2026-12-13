@@ -61,6 +61,7 @@ public class CacheBrowserScreen extends Screen {
     private Button tierFilterBtn;
     private Button modeToggleBtn;
     private Button saveBtn;
+    private Button copyOrigBtn;
     private Button deleteBtn;
     private Button includeManualBtn;
     private Button markOverrideBtn;
@@ -105,6 +106,9 @@ public class CacheBrowserScreen extends Screen {
         this.editBox = null;
         this.findBox = null;
         this.replaceBox = null;
+        this.saveBtn = null;
+        this.copyOrigBtn = null;
+        this.deleteBtn = null;
 
         this.window.resolveBounds(this.width, this.height);
         int winX = this.window.x();
@@ -121,7 +125,7 @@ public class CacheBrowserScreen extends Screen {
 
         this.searchBox = new EditBox(this.font, innerX, topBarY, searchW, 17, Component.literal("Search"));
         this.searchBox.setMaxLength(256);
-        this.searchBox.setHint(Component.literal("§8ค้นหา EN / TH / Key..."));
+        this.searchBox.setHint(Component.literal("§8ค้นหา EN / TH / Key... (Ctrl+F)"));
         this.searchBox.setValue(this.searchDraft);
         this.searchBox.setResponder(val -> {
             this.searchDraft = val;
@@ -155,21 +159,28 @@ public class CacheBrowserScreen extends Screen {
             });
             this.addRenderableWidget(this.editBox);
 
-            int bGap = 4;
-            int w1 = Math.round((innerW - bGap * 2) * 0.36f);
-            int w2 = Math.round((innerW - bGap * 2) * 0.34f);
-            int w3 = innerW - w1 - w2 - bGap * 2;
+            int bGap = 3;
+            int avail4 = innerW - bGap * 3;
+            int w1 = Math.round(avail4 * 0.28f);
+            int w2 = Math.round(avail4 * 0.26f);
+            int w3 = Math.round(avail4 * 0.26f);
+            int w4 = avail4 - w1 - w2 - w3;
+
             this.saveBtn = this.addRenderableWidget(
-                    Button.builder(Component.literal("§a✔ บันทึกแก้เอง"), b -> saveSelectedEdit())
+                    Button.builder(Component.literal("§a✔ บันทึก"), b -> saveSelectedEdit())
                             .bounds(innerX, panelTop + 42, w1, 18).build()
             );
-            this.deleteBtn = this.addRenderableWidget(
-                    Button.builder(Component.literal("§e↩ ลบคำแปลนี้"), b -> deleteSelectedEntry())
+            this.copyOrigBtn = this.addRenderableWidget(
+                    Button.builder(Component.literal("§f📋 ต้นฉบับ"), b -> copySelectedOriginal())
                             .bounds(innerX + w1 + bGap, panelTop + 42, w2, 18).build()
+            );
+            this.deleteBtn = this.addRenderableWidget(
+                    Button.builder(Component.literal("§e↩ ลบคำนี้"), b -> deleteSelectedEntry())
+                            .bounds(innerX + w1 + w2 + bGap * 2, panelTop + 42, w3, 18).build()
             );
             this.addRenderableWidget(
                     Button.builder(Component.literal("§c✖ ปิด"), b -> onClose())
-                            .bounds(innerX + w1 + w2 + bGap * 2, panelTop + 42, w3, 18).build()
+                            .bounds(innerX + w1 + w2 + w3 + bGap * 3, panelTop + 42, w4, 18).build()
             );
             updateEditButtonsState();
         } else {
@@ -321,6 +332,18 @@ public class CacheBrowserScreen extends Screen {
         }
     }
 
+    private void ensureRowVisible(int idx) {
+        if (idx < 0 || idx >= filtered.size()) return;
+        int viewH = Math.max(20, listBottom() - listTop());
+        int rowTop = idx * ROW_H;
+        int rowBottom = rowTop + ROW_H;
+        if (rowTop < this.listScroll) {
+            this.listScroll = rowTop;
+        } else if (rowBottom > this.listScroll + viewH) {
+            this.listScroll = Math.min(this.maxListScroll, rowBottom - viewH);
+        }
+    }
+
     private TranslationManager.CacheBrowserEntry selectedEntry() {
         if (selectedIndex < 0 || selectedIndex >= filtered.size()) {
             return null;
@@ -358,7 +381,28 @@ public class CacheBrowserScreen extends Screen {
     private void updateEditButtonsState() {
         boolean hasSel = selectedEntry() != null;
         if (this.saveBtn != null) this.saveBtn.active = hasSel;
+        if (this.copyOrigBtn != null) this.copyOrigBtn.active = hasSel;
         if (this.deleteBtn != null) this.deleteBtn.active = hasSel;
+    }
+
+    private void copySelectedOriginal() {
+        TranslationManager.CacheBrowserEntry sel = selectedEntry();
+        if (sel == null) return;
+        String orig = cleanDisplayText(sel.originalDisplay());
+        if (Screen.hasShiftDown()) {
+            if (this.minecraft != null) {
+                this.minecraft.keyboardHandler.setClipboard(orig);
+            }
+            this.statusText = "§a✔ คัดลอกต้นฉบับลง Clipboard แล้ว!";
+            return;
+        }
+        this.editDraft = orig;
+        this.hasEditDraft = true;
+        if (this.editBox != null) {
+            this.editBox.setValue(orig);
+            this.setFocused(this.editBox);
+        }
+        this.statusText = "§b📋 นำต้นฉบับใส่ช่องแก้ไขแล้ว (Shift+คลิก = Clipboard)";
     }
 
     private void saveSelectedEdit() {
@@ -594,8 +638,29 @@ public class CacheBrowserScreen extends Screen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (keyCode == 70 && Screen.hasControlDown() && this.searchBox != null) {
+            this.setFocused(this.searchBox);
+            this.searchBox.moveCursorToEnd();
+            return true;
+        }
+        if (keyCode == 83 && Screen.hasControlDown() && !replaceMode) {
+            saveSelectedEdit();
+            return true;
+        }
         if ((keyCode == 257 || keyCode == 335) && !replaceMode && this.editBox != null && this.editBox.isFocused()) {
             saveSelectedEdit();
+            return true;
+        }
+        if ((keyCode == 264 || keyCode == 265) && !filtered.isEmpty()) {
+            int nextIdx;
+            if (this.selectedIndex < 0 || this.selectedIndex >= filtered.size()) {
+                nextIdx = (keyCode == 264) ? 0 : (filtered.size() - 1);
+            } else {
+                int delta = (keyCode == 264) ? 1 : -1;
+                nextIdx = Math.max(0, Math.min(filtered.size() - 1, this.selectedIndex + delta));
+            }
+            selectListRow(nextIdx);
+            ensureRowVisible(nextIdx);
             return true;
         }
         return super.keyPressed(keyCode, scanCode, modifiers);
@@ -670,7 +735,7 @@ public class CacheBrowserScreen extends Screen {
                     graphics.drawString(this.font, origStr, innerX, panelTop, 0xFFFFFF, false);
                     graphics.drawString(this.font, keyStr, innerX, panelTop + 10, 0xAAAAAA, false);
                 } else {
-                    String info = "§7คลิกเลือก หรือลากขึ้น-ลงเพื่อเลื่อน §8(แสดง " + filtered.size() + " จาก " + allEntries.size() + " รายการ)";
+                    String info = "§7คลิกเลือก, ↑↓ หรือลากขึ้น-ลง §8(แสดง " + filtered.size() + " จาก " + allEntries.size() + " รายการ)";
                     graphics.drawString(this.font, fitByWidth(this.font, info, innerW), innerX, panelTop + 4, 0xCCCCCC, false);
                 }
                 if (this.statusText != null && !this.statusText.isBlank()) {

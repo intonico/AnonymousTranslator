@@ -1,5 +1,3 @@
-// --- START OF FILE main/java/org/intonico/anonymoustranslator/client/TextLayout.java ---
-
 package org.intonico.anonymoustranslator.client;
 
 import com.google.common.collect.MapMaker;
@@ -601,12 +599,14 @@ public final class TextLayout {
 
     private static boolean isClosingPunctuationChar(char c) {
         return c == ')' || c == ']' || c == '}' || c == '»'
+                || c == '”' || c == '’'
                 || c == ',' || c == '.' || c == ';' || c == ':'
-                || c == '!' || c == '?' || c == '…' || c == '%' || c == 'ๆ';
+                || c == '!' || c == '?' || c == '…' || c == '%'
+                || c == 'ๆ' || c == 'ฯ';
     }
 
     private static boolean isOpeningBracketChar(char c) {
-        return c == '(' || c == '[' || c == '{' || c == '«';
+        return c == '(' || c == '[' || c == '{' || c == '«' || c == '“' || c == '‘';
     }
 
     private static int findBrokenFormatCodeStart(String text, int boundaryPos) {

@@ -108,7 +108,7 @@ public class GlossaryScreen extends Screen {
 
         this.searchBox = new EditBox(this.font, innerX, topBarY, searchW, 17, Component.literal("Search"));
         this.searchBox.setMaxLength(128);
-        this.searchBox.setHint(Component.literal("§8ค้นหาศัพท์ EN / TH..."));
+        this.searchBox.setHint(Component.literal("§8ค้นหาศัพท์ EN / TH... (Ctrl+F)"));
         this.searchBox.setValue(this.searchDraft);
         this.searchBox.setResponder(val -> {
             this.searchDraft = val;
@@ -208,6 +208,18 @@ public class GlossaryScreen extends Screen {
         this.maxListScroll = Math.max(0, totalH - viewH);
         if (this.listScroll > this.maxListScroll) {
             this.listScroll = this.maxListScroll;
+        }
+    }
+
+    private void ensureRowVisible(int idx) {
+        if (idx < 0 || idx >= filtered.size()) return;
+        int viewH = Math.max(20, listBottom() - listTop());
+        int rowTop = idx * ROW_H;
+        int rowBottom = rowTop + ROW_H;
+        if (rowTop < this.listScroll) {
+            this.listScroll = rowTop;
+        } else if (rowBottom > this.listScroll + viewH) {
+            this.listScroll = Math.min(this.maxListScroll, rowBottom - viewH);
         }
     }
 
@@ -420,9 +432,30 @@ public class GlossaryScreen extends Screen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (keyCode == 70 && Screen.hasControlDown() && this.searchBox != null) {
+            this.setFocused(this.searchBox);
+            this.searchBox.moveCursorToEnd();
+            return true;
+        }
+        if (keyCode == 83 && Screen.hasControlDown()) {
+            saveOrAddTerm();
+            return true;
+        }
         if ((keyCode == 257 || keyCode == 335)
                 && ((this.enBox != null && this.enBox.isFocused()) || (this.thBox != null && this.thBox.isFocused()))) {
             saveOrAddTerm();
+            return true;
+        }
+        if ((keyCode == 264 || keyCode == 265) && !filtered.isEmpty()) {
+            int nextIdx;
+            if (this.selectedIndex < 0 || this.selectedIndex >= filtered.size()) {
+                nextIdx = (keyCode == 264) ? 0 : (filtered.size() - 1);
+            } else {
+                int delta = (keyCode == 264) ? 1 : -1;
+                nextIdx = Math.max(0, Math.min(filtered.size() - 1, this.selectedIndex + delta));
+            }
+            selectListRow(nextIdx);
+            ensureRowVisible(nextIdx);
             return true;
         }
         return super.keyPressed(keyCode, scanCode, modifiers);

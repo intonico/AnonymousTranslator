@@ -1,5 +1,3 @@
-// --- START OF FILE main/java/org/intonico/anonymoustranslator/client/LiveEditScreen.java ---
-
 package org.intonico.anonymoustranslator.client;
 
 import java.util.ArrayList;
@@ -29,6 +27,9 @@ public class LiveEditScreen extends Screen {
     private final List<LiveEditorManager.EditableLine> lines;
     private final Map<Integer, String> unsavedEdits = new HashMap<>();
     private final Map<Integer, String> unsavedHints = new HashMap<>();
+    private final long openedAtNanos = System.nanoTime();
+    private boolean sawKeyDown = false;
+    private boolean consumedOpeningChar = false;
     private int selectedIndex = 0;
 
     private EditBox editBox;
@@ -112,18 +113,26 @@ public class LiveEditScreen extends Screen {
         this.aiHintBox.setValue(preservedHint);
         this.addRenderableWidget(this.aiHintBox);
 
-        int gap3 = 4;
-        int b3W = (innerW - gap3 * 2) / 3;
+        int gap4 = 3;
+        int avail4 = innerW - gap4 * 3;
+        int b1W = Math.round(avail4 * 0.25f);
+        int b2W = Math.round(avail4 * 0.26f);
+        int b3W = Math.round(avail4 * 0.25f);
+        int b4W = avail4 - b1W - b2W - b3W;
+
         this.aiBtn = this.addRenderableWidget(Button.builder(Component.literal("§b✨ แปล AI"), b -> retranslateWithAi())
-                .bounds(innerX, winY + 101, b3W, 17).build());
+                .bounds(innerX, winY + 101, b1W, 17).build());
         this.aiBtn.active = !translating;
 
         this.googleBtn = this.addRenderableWidget(Button.builder(Component.literal("§e🌐 Google"), b -> retranslateWithGoogle())
-                .bounds(innerX + b3W + gap3, winY + 101, b3W, 17).build());
+                .bounds(innerX + b1W + gap4, winY + 101, b2W, 17).build());
         this.googleBtn.active = !translating;
 
-        this.addRenderableWidget(Button.builder(Component.literal("§6↩ คืนค่าเดิม"), b -> resetTranslation())
-                .bounds(innerX + (b3W + gap3) * 2, winY + 101, innerW - (b3W + gap3) * 2, 17).build());
+        this.addRenderableWidget(Button.builder(Component.literal("§f📋 ต้นฉบับ"), b -> copyOriginalAction())
+                .bounds(innerX + b1W + b2W + gap4 * 2, winY + 101, b3W, 17).build());
+
+        this.addRenderableWidget(Button.builder(Component.literal("§6↩ คืนค่า"), b -> resetTranslation())
+                .bounds(innerX + b1W + b2W + b3W + gap4 * 3, winY + 101, b4W, 17).build());
 
         this.glossaryToggleBtn = this.addRenderableWidget(
                 Button.builder(Component.literal(glossaryMode ? "§6▲ ซ่อน Glossary" : "§6📖 เพิ่มคำศัพท์เข้า Glossary"), b -> toggleGlossaryPanel())
@@ -191,6 +200,24 @@ public class LiveEditScreen extends Screen {
         if (this.glossaryThBox != null) {
             this.savedGlossaryTh = this.glossaryThBox.getValue();
         }
+    }
+
+    private void copyOriginalAction() {
+        LiveEditorManager.EditableLine line = currentLine();
+        String orig = (line.originalText() == null) ? "" : line.originalText();
+        if (Screen.hasShiftDown()) {
+            if (this.minecraft != null) {
+                this.minecraft.keyboardHandler.setClipboard(orig);
+            }
+            this.statusText = "§a✔ คัดลอกต้นฉบับลง Clipboard แล้ว!";
+            return;
+        }
+        this.unsavedEdits.put(this.selectedIndex, orig);
+        if (this.editBox != null) {
+            this.editBox.setValue(orig);
+            this.setFocused(this.editBox);
+        }
+        this.statusText = "§b📋 นำต้นฉบับใส่ช่องแก้ไขแล้ว (Shift+คลิก = คัดลอกลง Clipboard)";
     }
 
     private void switchLine(int delta) {
@@ -338,7 +365,7 @@ public class LiveEditScreen extends Screen {
         LiveEditorManager.EditableLine line = currentLine();
         String newText = this.editBox.getValue().trim();
         if (newText.isBlank()) {
-            this.statusText = "§cกรุณาใส่คำแปล หรือกด คืนค่าเดิม แทน";
+            this.statusText = "§cกรุณาใส่คำแปล หรือกด คืนค่า แทน";
             return;
         }
 
@@ -438,7 +465,22 @@ public class LiveEditScreen extends Screen {
     }
 
     @Override
+    public boolean charTyped(char codePoint, int modifiers) {
+        if (!this.sawKeyDown && !this.consumedOpeningChar
+                && (System.nanoTime() - this.openedAtNanos) < 120_000_000L) {
+            this.consumedOpeningChar = true;
+            return true;
+        }
+        return super.charTyped(codePoint, modifiers);
+    }
+
+    @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        this.sawKeyDown = true;
+        if (keyCode == 83 && Screen.hasControlDown()) {
+            saveLine(true);
+            return true;
+        }
         if (keyCode == 257 || keyCode == 335) {
             if (this.editBox != null && this.editBox.isFocused()) {
                 saveLine(true);

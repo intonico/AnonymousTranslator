@@ -124,6 +124,22 @@ public final class BilingualSearchManager {
         }
     }
 
+    public static Set<String> endJeiGetStringsSet(Collection<String> original) {
+        Collection<String> res = endJeiGetStrings(original);
+        if (res instanceof Set<String> set) {
+            return set;
+        }
+        return (res == null) ? Set.of() : new LinkedHashSet<>(res);
+    }
+
+    public static List<String> endJeiGetStringsList(Collection<String> original) {
+        Collection<String> res = endJeiGetStrings(original);
+        if (res instanceof List<String> list) {
+            return list;
+        }
+        return (res == null) ? List.of() : new ArrayList<>(res);
+    }
+
     public static void cancelJeiGetStrings() {
         Deque<JeiStringFrame> stack = JEI_STRING_FRAMES.get();
         if (!stack.isEmpty()) {

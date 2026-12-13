@@ -1,7 +1,7 @@
-// --- START OF FILE main/java/org/intonico/anonymoustranslator/client/AnonymousTranslatorConfigScreen.java ---
-
 package org.intonico.anonymoustranslator.client;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -22,6 +22,7 @@ import org.intonico.anonymoustranslator.AnonymousTranslatorConfig;
 import org.intonico.anonymoustranslator.CacheTransferManager;
 import org.intonico.anonymoustranslator.CacheUpgradeManager;
 import org.intonico.anonymoustranslator.ExportManager;
+import org.intonico.anonymoustranslator.ForgePlatform;
 import org.intonico.anonymoustranslator.ModFilterManager;
 import org.intonico.anonymoustranslator.MultiplayerGuard;
 import org.intonico.anonymoustranslator.TranslationManager;
@@ -76,6 +77,7 @@ public class AnonymousTranslatorConfigScreen extends Screen {
 
     private boolean enableAI;
     private String translationTone;
+    private boolean preferLlmOverDeepL;
     private boolean enableLocalAI;
     private boolean localAiFirst;
     private boolean showSecrets = false;
@@ -170,6 +172,7 @@ public class AnonymousTranslatorConfigScreen extends Screen {
         AICascadeManager.AIConfigFile ai = AICascadeManager.getConfig();
         this.enableAI = ai.enableAI;
         this.translationTone = AICascadeManager.normalizeTone(ai.translationTone);
+        this.preferLlmOverDeepL = ai.preferLlmOverDeepL;
         this.enableLocalAI = ai.enableLocalAI;
         this.localAiFirst = ai.localAiFirst;
         this.geminiKey = safeStr(ai.geminiApiKey);
@@ -608,7 +611,11 @@ public class AnonymousTranslatorConfigScreen extends Screen {
         this.localBatchSizeBox = createTextBox(leftX, y, colW, 15, this.localBatchSizeStr, "6");
         this.cloudBatchSizeBox = createTextBox(rightX, y, rightW, 15, this.cloudBatchSizeStr, "20");
 
-        return (y + 18) - winY;
+        y += 19;
+        addScrollWidget(createToggleButton(leftX, y, innerW, 16,
+                "ใช้ LLM (Gemini/OpenAI) ก่อน DeepL", this.preferLlmOverDeepL, v -> this.preferLlmOverDeepL = v));
+
+        return (y + 20) - winY;
     }
 
     private int initFilterAndServerTab(int leftX, int winY, int innerW) {
@@ -678,6 +685,12 @@ public class AnonymousTranslatorConfigScreen extends Screen {
                 .bounds(rightX, y, rightW, 18).build());
 
         y += 21;
+        addScrollWidget(Button.builder(Component.literal("§7📂 โฟลเดอร์ Config"), b -> openModConfigFolder())
+                .bounds(leftX, y, colW, 18).build());
+        addScrollWidget(Button.builder(Component.literal("§7📂 ResourcePacks"), b -> openResourcePacksFolder())
+                .bounds(rightX, y, rightW, 18).build());
+
+        y += 21;
         addScrollWidget(Button.builder(Component.literal("§3🔎 คลังคำแปล/แทนที่"), b -> openCacheBrowser())
                 .bounds(leftX, y, colW, 18).build());
         addScrollWidget(Button.builder(Component.literal("§e📖 จัดการ Glossary"), b -> openGlossaryScreen())
@@ -742,6 +755,7 @@ public class AnonymousTranslatorConfigScreen extends Screen {
 
         this.enableAI = aiDef.enableAI;
         this.translationTone = aiDef.translationTone;
+        this.preferLlmOverDeepL = aiDef.preferLlmOverDeepL;
         this.enableLocalAI = aiDef.enableLocalAI;
         this.localAiFirst = aiDef.localAiFirst;
         this.geminiModel = safeStr(aiDef.geminiModel);
@@ -822,7 +836,10 @@ public class AnonymousTranslatorConfigScreen extends Screen {
     private void openHudEditor() {
         syncFieldsFromBoxes();
         if (this.minecraft != null) {
-            this.minecraft.setScreen(new HudLayoutEditorScreen(this, this.hudAvoidEffects, savedAvoid -> this.hudAvoidEffects = savedAvoid));
+            this.minecraft.setScreen(new HudLayoutEditorScreen(this, this.hudAvoidEffects, savedAvoid -> {
+                this.hudAvoidEffects = savedAvoid;
+                this.pendingHudReset = false;
+            }));
         }
     }
 
@@ -1095,6 +1112,7 @@ public class AnonymousTranslatorConfigScreen extends Screen {
         AICascadeManager.AIConfigFile candidate = new AICascadeManager.AIConfigFile();
         candidate.enableAI = this.enableAI;
         candidate.translationTone = this.translationTone;
+        candidate.preferLlmOverDeepL = this.preferLlmOverDeepL;
         candidate.aiTimeoutSeconds = parseClampedInt(this.aiTimeoutSecondsStr, base.aiTimeoutSeconds, 5, 120);
         candidate.localBatchSize = parseClampedInt(this.localBatchSizeStr, base.localBatchSize, 1, 20);
         candidate.cloudBatchSize = parseClampedInt(this.cloudBatchSizeStr, base.cloudBatchSize, 1, 40);
@@ -1165,6 +1183,7 @@ public class AnonymousTranslatorConfigScreen extends Screen {
         AICascadeManager.AIConfigFile ai = AICascadeManager.getConfig();
         ai.enableAI = this.enableAI;
         ai.translationTone = AICascadeManager.normalizeTone(this.translationTone);
+        ai.preferLlmOverDeepL = this.preferLlmOverDeepL;
         ai.enableLocalAI = this.enableLocalAI;
         ai.localAiFirst = this.localAiFirst;
         ai.localAiApiKey = this.localAiApiKey;
@@ -1261,6 +1280,28 @@ public class AnonymousTranslatorConfigScreen extends Screen {
         CacheTransferManager.ensureImportDir();
         Util.getPlatform().openFile(CacheTransferManager.importDir().toFile());
         this.statusBanner = "§7เปิดโฟลเดอร์ config/anonymoustranslator/import/ แล้ว";
+    }
+
+    private void openModConfigFolder() {
+        try {
+            Path dir = ForgePlatform.modConfigDir();
+            Files.createDirectories(dir);
+            Util.getPlatform().openFile(dir.toFile());
+            this.statusBanner = "§7เปิดโฟลเดอร์ config/anonymoustranslator/ แล้ว";
+        } catch (Exception e) {
+            this.statusBanner = "§cเปิดโฟลเดอร์ Config ไม่สำเร็จ";
+        }
+    }
+
+    private void openResourcePacksFolder() {
+        try {
+            Path dir = ForgePlatform.gameDir().resolve("resourcepacks");
+            Files.createDirectories(dir);
+            Util.getPlatform().openFile(dir.toFile());
+            this.statusBanner = "§7เปิดโฟลเดอร์ resourcepacks/ แล้ว";
+        } catch (Exception e) {
+            this.statusBanner = "§cเปิดโฟลเดอร์ ResourcePacks ไม่สำเร็จ";
+        }
     }
 
     private void syncSearchNow() {
