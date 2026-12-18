@@ -184,6 +184,7 @@ public class TranslationManager {
     private static final ThreadLocal<Integer> SKIP_LITERALS = ThreadLocal.withInitial(() -> 0);
     private static final ThreadLocal<Integer> WRAPPING = ThreadLocal.withInitial(() -> 0);
     private static final ThreadLocal<Integer> VISIBLE = ThreadLocal.withInitial(() -> 0);
+    private static final ThreadLocal<Integer> NO_ENQUEUE = ThreadLocal.withInitial(() -> 0);
 
     private static final long AUTO_SAVE_INTERVAL_MS = 45_000L;
     private static volatile long lastAutoSaveMs = System.currentTimeMillis();
@@ -253,6 +254,16 @@ public class TranslationManager {
 
     public static boolean isTranslationActive() {
         return translationActive;
+    }
+
+    public static int cacheEpoch() {
+        return CACHE_EPOCH.get();
+    }
+
+    public static boolean isCacheContextValid(int expectedEpoch, String expectedGoogleLang) {
+        return translationActive
+                && CACHE_EPOCH.get() == expectedEpoch
+                && Objects.equals(googleLang, expectedGoogleLang);
     }
 
     public static boolean isPaused() {
@@ -476,7 +487,9 @@ public class TranslationManager {
     }
 
     private static boolean shouldAllowEnqueue() {
-        return !translationPaused && (AnonymousTranslatorConfig.get().translateWhileIndexing || !BilingualSearchManager.isIndexing());
+        return !translationPaused
+                && NO_ENQUEUE.get() == 0
+                && (AnonymousTranslatorConfig.get().translateWhileIndexing || !BilingualSearchManager.isIndexing());
     }
 
     public static boolean shouldShowEnglishLanguageTip() {
@@ -645,7 +658,7 @@ public class TranslationManager {
                 || CACHE.containsKey(key)
                 || PENDING.contains(key)
                 || FAILED.contains(key)
-                || RETRY_AFTER.containsKey(key);
+                || RETRY_AFTER.contains(key);
     }
 
     public static boolean isKeyManaged(String key) {
@@ -656,7 +669,7 @@ public class TranslationManager {
         return CACHE.containsKey(key)
                 || PENDING.contains(key)
                 || FAILED.contains(key)
-                || RETRY_AFTER.containsKey(key);
+                || RETRY_AFTER.contains(key);
     }
 
     public static String lookup(String key, String originalText) {
@@ -734,6 +747,16 @@ public class TranslationManager {
         int depth = VISIBLE.get() - 1;
         if (depth <= 0) VISIBLE.remove();
         else VISIBLE.set(depth);
+    }
+
+    public static void pushNoEnqueue() {
+        NO_ENQUEUE.set(NO_ENQUEUE.get() + 1);
+    }
+
+    public static void popNoEnqueue() {
+        int depth = NO_ENQUEUE.get() - 1;
+        if (depth <= 0) NO_ENQUEUE.remove();
+        else NO_ENQUEUE.set(depth);
     }
 
     public static String lookupLiteral(String text) {
@@ -1090,6 +1113,22 @@ public class TranslationManager {
         if (text == null || !shouldTranslateLiterals() || WRAPPING.get() > 0 || TextLayout.isPreserved(text)) {
             return text;
         }
+        return resolveFormattedCharSequence(text, false);
+    }
+
+    public static FormattedCharSequence applyCachedFormattedCharSequence(FormattedCharSequence text) {
+        if (text == null || !shouldTranslateLiterals() || TextLayout.isPreserved(text)) {
+            return text;
+        }
+        pushNoEnqueue();
+        try {
+            return resolveFormattedCharSequence(text, true);
+        } finally {
+            popNoEnqueue();
+        }
+    }
+
+    private static FormattedCharSequence resolveFormattedCharSequence(FormattedCharSequence text, boolean cachedOnly) {
         StringBuilder builder = new StringBuilder();
         Style[] firstStyle = { Style.EMPTY };
         Style[] lastStyle = { null };
@@ -1126,8 +1165,8 @@ public class TranslationManager {
         }
 
         if (styleRuns[0] <= 1) {
-            String translated = lookupDrawnLiteral(original);
-            if (!translated.equals(original)) {
+            String translated = cachedOnly ? applyCachedTranslation(original) : lookupDrawnLiteral(original);
+            if (!translated.equals(original) && (!cachedOnly || !wouldOverflowLayout(original, translated))) {
                 return Component.literal(translated).setStyle(readableStyle(firstStyle[0], translated)).getVisualOrderText();
             }
             if (hasPuaIcon[0] && (hasCyrillic(original) || hasThai(original) || hasCjkOrHangul(original))) {
@@ -1142,7 +1181,13 @@ public class TranslationManager {
         Component asComp = TextLayout.orderedToText(text, Style.EMPTY);
         Component translatedComp = ComponentTranslator.translateComponent(asComp);
         if (translatedComp != asComp) {
-            String translatedStr = translatedComp.getString();
+            String translatedStr;
+            pushSkipLiterals();
+            try {
+                translatedStr = translatedComp.getString();
+            } finally {
+                popSkipLiterals();
+            }
             if (!translatedStr.equals(original) && !wouldOverflowLayout(original, translatedStr)) {
                 return translatedComp.getVisualOrderText();
             }
@@ -1417,7 +1462,7 @@ public class TranslationManager {
             return false;
         }
 
-        if (CACHE_EPOCH.get() != batchEpoch || !translationActive) {
+        if (!isCacheContextValid(batchEpoch, lang)) {
             for (JobWithCtx item : ordered) PENDING.remove(item.job().key);
             return false;
         }
@@ -1488,7 +1533,7 @@ public class TranslationManager {
             } else if (looksLikeTitle(job.text) && FAIL_COUNTS.getOrDefault(job.key, 0) == 0) {
                 FAIL_COUNTS.put(job.key, 1);
                 keepPendingForRetry = true;
-                CompletableFuture.runAsync(() -> retryTitleLater(job, batchEpoch), TRANSLATE_POOL);
+                CompletableFuture.runAsync(() -> retryTitleLater(job, batchEpoch, lang), TRANSLATE_POOL);
             } else {
                 markPermanentIfRepeated(job.key, 30_000L);
             }
@@ -1527,13 +1572,12 @@ public class TranslationManager {
         }
     }
 
-    private static void retryTitleLater(Job job, int expectedEpoch) {
+    private static void retryTitleLater(Job job, int expectedEpoch, String expectedLang) {
         try {
-            if (CACHE_EPOCH.get() != expectedEpoch || !translationActive || OVERRIDES.containsKey(job.key)) return;
+            if (!isCacheContextValid(expectedEpoch, expectedLang) || OVERRIDES.containsKey(job.key)) return;
             AICascadeManager.BatchResult res = retryTitleTranslation(job.text);
-            if (CACHE_EPOCH.get() != expectedEpoch || !translationActive || OVERRIDES.containsKey(job.key)) return;
+            if (!isCacheContextValid(expectedEpoch, expectedLang) || OVERRIDES.containsKey(job.key)) return;
             if (res != null && res.translations() != null && !res.translations().isEmpty() && res.translations().get(0) != null) {
-                String lang = googleLang;
                 String cleaned = ThaiPostProcessor.polish(
                         job.text,
                         PlaceholderGuard.preserveEdgeSpaces(
@@ -1542,12 +1586,12 @@ public class TranslationManager {
                                         PlaceholderGuard.cleanup(IconPreserver.restore(job.text, res.translations().get(0)))
                                 )
                         ),
-                        lang
+                        expectedLang
                 );
                 if (!DynamicNumberMasker.preservesAllTokens(job.text, cleaned)
                         || !PlaceholderGuard.preservesFormatSpecifiers(job.text, cleaned)
                         || !PlaceholderGuard.preservesTechnicalUnits(job.text, cleaned)
-                        || ThaiPostProcessor.isSuspectTranslation(job.text, cleaned, lang)
+                        || ThaiPostProcessor.isSuspectTranslation(job.text, cleaned, expectedLang)
                         || hasCorruptedMarker(job.key, cleaned)) {
                     markPermanentIfRepeated(job.key, 30_000L);
                     return;
@@ -1864,6 +1908,11 @@ public class TranslationManager {
             if (!isMostlyLatin(strippedIcons)) return false;
             int letter = firstLetter(strippedIcons);
             if (letter >= 1024 && letter <= 1279) return false;
+        }
+        if (detectedMinecraftLang != null
+                && (detectedMinecraftLang.startsWith("en_") || !detectedMinecraftLang.equalsIgnoreCase(minecraftLang))
+                && !"en".equalsIgnoreCase(googleLang)) {
+            return true;
         }
         String english = englishTranslations.get(key);
         return english == null || originalText.equals(english);
@@ -2297,7 +2346,23 @@ public class TranslationManager {
     }
 
     public static void repairCacheWithFeedback() {
+        Minecraft mc = Minecraft.getInstance();
+        if (PrefetchManager.isRunning() || CacheUpgradeManager.isRunning()) {
+            if (mc != null && mc.player != null) {
+                mc.player.sendSystemMessage(TextLayout.preservedLiteral(
+                        "§e[AnonymousTranslator] กรุณารอให้ Prefetch / Upgrade AI ทำงานเสร็จ หรือสั่งยกเลิกก่อนซ่อมแซมแคชครับ"
+                ));
+            }
+            return;
+        }
+
+        int startEpoch = CACHE_EPOCH.get();
+        String startLang = minecraftLang;
         EXECUTOR.execute(() -> {
+            if (PrefetchManager.isRunning() || CacheUpgradeManager.isRunning()
+                    || CACHE_EPOCH.get() != startEpoch || !Objects.equals(minecraftLang, startLang)) {
+                return;
+            }
             int fixedEntities = 0;
             int removedBad = 0;
             String lang = googleLang;
@@ -2398,12 +2463,11 @@ public class TranslationManager {
             ComponentTranslator.clearMultiSpanCache();
             TextLayout.clearWrapCache();
             CACHE.forEach(TranslationManager::recordReverseMapping);
-            saveDiskCacheFor(minecraftLang);
+            saveDiskCacheFor(startLang);
             LAYOUT_GENERATION.incrementAndGet();
 
             int finalFixed = fixedEntities;
             int finalRemoved = removedBad;
-            Minecraft mc = Minecraft.getInstance();
             if (mc != null) {
                 mc.execute(() -> {
                     if (mc.player != null) {
@@ -2446,23 +2510,31 @@ public class TranslationManager {
         } else {
             source = looksLikeLangKey(key) ? null : key;
         }
-        if (source == null || source.isBlank() || source.equalsIgnoreCase(translated)) return;
+        if (source == null) return;
 
-        if (key.contains("{{N") || key.contains("{{R") || translated.contains("{{N") || translated.contains("{{R")) {
-            if (DynamicNumberMasker.preservesAllTokens(source, translated)) {
-                REVERSE_TEMPLATE_CACHE.put(translated, source);
-                String norm = visibleText(translated).toLowerCase(Locale.ROOT);
+        String cleanSource = ComponentTranslator.stripSpanTags(source);
+        String cleanTranslated = ComponentTranslator.stripSpanTags(translated);
+        if (cleanSource == null || cleanSource.isBlank()
+                || cleanTranslated == null || cleanTranslated.isBlank()
+                || cleanSource.equalsIgnoreCase(cleanTranslated)) {
+            return;
+        }
+
+        if (key.contains("{{N") || key.contains("{{R") || cleanTranslated.contains("{{N") || cleanTranslated.contains("{{R")) {
+            if (DynamicNumberMasker.preservesAllTokens(cleanSource, cleanTranslated)) {
+                REVERSE_TEMPLATE_CACHE.put(cleanTranslated, cleanSource);
+                String norm = visibleText(cleanTranslated).toLowerCase(Locale.ROOT);
                 if (!norm.isBlank()) {
-                    REVERSE_TEMPLATE_CACHE.put(norm, source);
+                    REVERSE_TEMPLATE_CACHE.put(norm, cleanSource);
                 }
             }
             return;
         }
 
-        REVERSE_CACHE.put(translated, source);
-        String norm = visibleText(translated).toLowerCase(Locale.ROOT);
+        REVERSE_CACHE.put(cleanTranslated, cleanSource);
+        String norm = visibleText(cleanTranslated).toLowerCase(Locale.ROOT);
         if (!norm.isBlank()) {
-            REVERSE_CACHE.put(norm, source);
+            REVERSE_CACHE.put(norm, cleanSource);
         }
     }
 
@@ -2620,7 +2692,7 @@ public class TranslationManager {
                 || key.contains(LEGACY_SPAN_TAG_HEADER)) {
             return null;
         }
-        if (isModName(key) || isLikelyWrapFragment(key, true) || !looksLikeTranslatableLiteral(key, false)) {
+        if (isModName(key) || isLikelyWrapFragment(key, false) || !looksLikeTranslatableLiteral(key, false)) {
             return null;
         }
         return key;
@@ -2716,9 +2788,15 @@ public class TranslationManager {
         SOURCES.remove(key);
         String removed = CACHE.remove(key);
         if (removed != null) {
+            String cleanRemoved = ComponentTranslator.stripSpanTags(removed);
             REVERSE_CACHE.remove(removed);
             REVERSE_TEMPLATE_CACHE.remove(removed);
-            String norm = visibleText(removed).toLowerCase(Locale.ROOT);
+            if (cleanRemoved != null && !cleanRemoved.equals(removed)) {
+                REVERSE_CACHE.remove(cleanRemoved);
+                REVERSE_TEMPLATE_CACHE.remove(cleanRemoved);
+            }
+            String normTarget = (cleanRemoved != null) ? cleanRemoved : removed;
+            String norm = visibleText(normTarget).toLowerCase(Locale.ROOT);
             if (!norm.isBlank()) {
                 REVERSE_CACHE.remove(norm);
                 REVERSE_TEMPLATE_CACHE.remove(norm);

@@ -1,8 +1,6 @@
 package org.intonico.anonymoustranslator.mixin.client;
 
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.Component;
@@ -11,7 +9,6 @@ import net.minecraft.network.chat.Style;
 import net.minecraft.util.FormattedCharSequence;
 import org.intonico.anonymoustranslator.TranslationManager;
 import org.intonico.anonymoustranslator.client.BilingualSearchManager;
-import org.intonico.anonymoustranslator.client.ComponentTranslator;
 import org.intonico.anonymoustranslator.client.TextLayout;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
@@ -25,13 +22,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class TextRendererMixin {
 
     @Unique
-    private static final String ANONYMOUSTRANSLATOR_TAG_PREFIX = "§x§4§1§5§4§0§";
-
-    @Unique
-    private static final String ANONYMOUSTRANSLATOR_TAG_HEADER = "§x§4§1§5§4";
-
-    @Unique
     private static final ThreadLocal<Boolean> anonymoustranslator$inThaiSplit = ThreadLocal.withInitial(() -> Boolean.FALSE);
+
+    @Unique
+    private static final ThreadLocal<Boolean> anonymoustranslator$inWidthOrdered = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
     @Inject(method = "renderText(Ljava/lang/String;FFIZLorg/joml/Matrix4f;Lnet/minecraft/client/renderer/MultiBufferSource;Lnet/minecraft/client/gui/Font$DisplayMode;II)F", at = @At("HEAD"))
     private void anonymoustranslator$pushVisibleString(CallbackInfoReturnable<Float> cir) {
@@ -104,7 +98,15 @@ public abstract class TextRendererMixin {
 
     @ModifyVariable(method = "width(Lnet/minecraft/util/FormattedCharSequence;)I", at = @At("HEAD"), argsOnly = true, require = 0)
     private FormattedCharSequence anonymoustranslator$widthOrdered(FormattedCharSequence text) {
-        return anonymoustranslator$cachedOrdered((Font) (Object) this, text);
+        if (text == null || Boolean.TRUE.equals(anonymoustranslator$inWidthOrdered.get())) {
+            return text;
+        }
+        anonymoustranslator$inWidthOrdered.set(Boolean.TRUE);
+        try {
+            return TranslationManager.applyCachedFormattedCharSequence(text);
+        } finally {
+            anonymoustranslator$inWidthOrdered.remove();
+        }
     }
 
     @ModifyVariable(method = "split(Lnet/minecraft/network/chat/FormattedText;I)Ljava/util/List;", at = @At("HEAD"), argsOnly = true)
@@ -200,99 +202,5 @@ public abstract class TextRendererMixin {
                 return visitor.accept(readable, cached);
             }
         };
-    }
-
-    @Unique
-    private static FormattedCharSequence anonymoustranslator$cachedOrdered(Font font, FormattedCharSequence text) {
-        if (text == null || !TranslationManager.shouldTranslateLiterals() || TextLayout.isPreserved(text)) {
-            return text;
-        }
-        StringBuilder builder = new StringBuilder();
-        List<String> runs = new ArrayList<>();
-        StringBuilder currentRun = new StringBuilder();
-        Style[] firstStyle = { Style.EMPTY };
-        Style[] lastStyle = { null };
-        boolean[] hasIcon = { false };
-
-        text.accept((index, current, codePoint) -> {
-            Style safe = (current == null) ? Style.EMPTY : current;
-            if (builder.length() == 0) {
-                firstStyle[0] = safe;
-                lastStyle[0] = safe;
-            } else if (!Objects.equals(lastStyle[0], safe)) {
-                runs.add(currentRun.toString());
-                currentRun.setLength(0);
-                lastStyle[0] = safe;
-            }
-            if (TranslationManager.isIconFont(safe.getFont())
-                    || (codePoint >= 0xE000 && codePoint <= 0xF8FF)
-                    || (codePoint >= 0xF0000 && codePoint <= 0xFFFFD)
-                    || (codePoint >= 0x100000 && codePoint <= 0x10FFFD)) {
-                hasIcon[0] = true;
-            }
-            builder.appendCodePoint(codePoint);
-            currentRun.appendCodePoint(codePoint);
-            return true;
-        });
-
-        if (currentRun.length() > 0) {
-            runs.add(currentRun.toString());
-        }
-
-        if (hasIcon[0] || builder.length() < 2) {
-            return text;
-        }
-
-        String original = builder.toString();
-        String resolved = null;
-
-        if (runs.size() <= 1) {
-            String cached = TranslationManager.applyCachedTranslation(original);
-            if (!cached.equals(original)) {
-                resolved = cached;
-            }
-        } else {
-            String manual = TranslationManager.getManualOverrideValue(original);
-            if (manual != null && !manual.equals(original)) {
-                resolved = manual;
-            } else if (runs.size() <= 16
-                    && !original.contains(ANONYMOUSTRANSLATOR_TAG_HEADER)
-                    && !original.contains("§x§7§C§A§F")) {
-                StringBuilder tagged = new StringBuilder(original.length() + runs.size() * 16);
-                for (int i = 0; i < runs.size(); i++) {
-                    tagged.append(ANONYMOUSTRANSLATOR_TAG_PREFIX).append(Character.toUpperCase(Character.forDigit(i, 16)));
-                    tagged.append(runs.get(i));
-                }
-                String taggedStr = tagged.toString();
-                String hit = TranslationManager.applyCachedTranslation(taggedStr);
-                if (!hit.equals(taggedStr)) {
-                    String stripped = ComponentTranslator.stripSpanTags(hit);
-                    if (stripped != null && !stripped.isBlank() && !stripped.equals(original)) {
-                        resolved = stripped;
-                    }
-                }
-            }
-        }
-
-        if (resolved == null || resolved.equals(original)) {
-            return text;
-        }
-
-        TranslationManager.pushSkipLiterals();
-        boolean overflows;
-        try {
-            int origW = font.width(original);
-            int transW = font.width(resolved);
-            overflows = (transW > origW * 3.0F + 64.0F);
-        } finally {
-            TranslationManager.popSkipLiterals();
-        }
-        if (overflows) {
-            return text;
-        }
-
-        return Component.literal(resolved)
-                .setStyle(TranslationManager.readableStyle(firstStyle[0], resolved))
-                .getVisualOrderText();
     }
 }

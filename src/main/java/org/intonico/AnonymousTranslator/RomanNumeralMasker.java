@@ -1,5 +1,3 @@
-// --- START OF FILE main/java/org/intonico/anonymoustranslator/RomanNumeralMasker.java ---
-
 package org.intonico.anonymoustranslator;
 
 import java.util.ArrayList;
@@ -37,12 +35,15 @@ public final class RomanNumeralMasker {
     private static final Set<String> EXCLUDED_BEFORE_SINGLE_ROMAN = Set.of(
             "press", "hold", "click", "tap", "hit", "key", "button", "option", "type",
             "model", "team", "player", "vitamin", "group", "axis", "plan", "project",
-            "factor", "section", "column", "row", "slot", "am", "was", "were", "do",
-            "did", "can", "could", "should", "would", "will", "shall", "may", "might",
-            "must", "have", "has", "had", "as", "if", "when", "while", "where", "why",
-            "how", "who", "what", "which", "that", "this", "then", "yes", "no", "or",
-            "not", "but", "and", "you", "me", "he", "she", "they", "we", "say", "said",
-            "tell", "told", "know", "think", "see", "saw", "feel", "felt", "letter"
+            "factor", "section", "column", "row", "slot", "input", "output", "mode",
+            "channel", "port", "bus", "side", "wire", "cable", "pin", "line", "bank",
+            "unit", "world", "tab", "node", "core", "block", "item", "tank", "cell",
+            "coil", "am", "was", "were", "do", "did", "can", "could", "should", "would",
+            "will", "shall", "may", "might", "must", "have", "has", "had", "as", "if",
+            "when", "while", "where", "why", "how", "who", "what", "which", "that",
+            "this", "then", "yes", "no", "or", "not", "but", "and", "you", "me", "he",
+            "she", "they", "we", "say", "said", "tell", "told", "know", "think", "see",
+            "saw", "feel", "felt", "letter"
     );
 
     private static final Pattern ROMAN_TOKEN = Pattern.compile("\\{\\{\\s*R\\s*(\\d+)\\s*\\}\\}");

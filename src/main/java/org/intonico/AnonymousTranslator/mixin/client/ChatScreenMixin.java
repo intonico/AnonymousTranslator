@@ -1,5 +1,3 @@
-// --- START OF FILE main/java/org/intonico/anonymoustranslator/mixin/client/ChatScreenMixin.java ---
-
 package org.intonico.anonymoustranslator.mixin.client;
 
 import java.util.Locale;
@@ -69,12 +67,14 @@ public abstract class ChatScreenMixin extends Screen {
         }
         int btnW = 72;
         this.input.setWidth(Math.max(80, this.input.getWidth() - (btnW + 6)));
+        String label = this.anonymoustranslator$translating ? "§e⏳ แปล..." : anonymoustranslator$buttonLabel();
         this.anonymoustranslator$translateBtn = Button.builder(
-                        TextLayout.preservedLiteral(anonymoustranslator$buttonLabel()),
+                        TextLayout.preservedLiteral(label),
                         b -> anonymoustranslator$onClickTranslateButton()
                 )
                 .bounds(this.width - btnW - 4, this.height - 14, btnW, 13)
                 .build();
+        this.anonymoustranslator$translateBtn.active = !this.anonymoustranslator$translating;
         this.addRenderableWidget(this.anonymoustranslator$translateBtn);
     }
 

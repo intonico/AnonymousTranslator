@@ -48,6 +48,7 @@ public class LiveEditScreen extends Screen {
     private int aiRequestToken = 0;
     private String savedGlossaryEn = "";
     private String savedGlossaryTh = "";
+    private String pendingFocusId = "edit";
     private String statusText = "";
 
     public LiveEditScreen(Screen parent) {
@@ -184,7 +185,7 @@ public class LiveEditScreen extends Screen {
                     .bounds(innerX + halfFooter + fGap, footerY, innerW - halfFooter - fGap, 18).build());
         }
 
-        this.setInitialFocus(this.editBox);
+        restoreFocusAfterInit();
     }
 
     private void syncDrafts() {
@@ -199,6 +200,29 @@ public class LiveEditScreen extends Screen {
         }
         if (this.glossaryThBox != null) {
             this.savedGlossaryTh = this.glossaryThBox.getValue();
+        }
+    }
+
+    private String captureFocusId() {
+        GuiEventListener f = this.getFocused();
+        if (f == this.aiHintBox) return "hint";
+        if (f == this.glossaryEnBox) return "glossEn";
+        if (f == this.glossaryThBox) return "glossTh";
+        if (f == this.editBox) return "edit";
+        return null;
+    }
+
+    private void restoreFocusAfterInit() {
+        String id = this.pendingFocusId;
+        this.pendingFocusId = null;
+        EditBox target = switch (id != null ? id : "edit") {
+            case "hint" -> this.aiHintBox;
+            case "glossEn" -> (this.glossaryMode ? this.glossaryEnBox : this.editBox);
+            case "glossTh" -> (this.glossaryMode ? this.glossaryThBox : this.editBox);
+            default -> this.editBox;
+        };
+        if (target != null && target.visible) {
+            this.setInitialFocus(target);
         }
     }
 
@@ -228,6 +252,7 @@ public class LiveEditScreen extends Screen {
         this.translating = false;
         this.editBox = null;
         this.aiHintBox = null;
+        this.pendingFocusId = "edit";
         this.statusText = "";
         this.clearWidgets();
         this.setFocused(null);
@@ -237,6 +262,7 @@ public class LiveEditScreen extends Screen {
     private void toggleGlossaryPanel() {
         syncDrafts();
         this.glossaryMode = !this.glossaryMode;
+        this.pendingFocusId = this.glossaryMode ? "glossEn" : "edit";
         this.clearWidgets();
         this.setFocused(null);
         this.init();
@@ -370,6 +396,10 @@ public class LiveEditScreen extends Screen {
         }
 
         String normalized = DynamicNumberMasker.normalizeTokens(newText);
+        if (normalized.contains("{{AT") || normalized.contains("{{TC") || normalized.contains("⟦")) {
+            this.statusText = "§c⚠ ห้ามมีโทเคน {{AT}} / {{TC}} ที่ยังไม่สมบูรณ์ในคำแปล!";
+            return;
+        }
         if (!DynamicNumberMasker.preservesAllTokens(line.cacheKey(), normalized)) {
             this.statusText = "§c⚠ ห้ามลบโทเคน {{N0}} / {{R0}} ออกจากคำแปล!";
             return;
@@ -382,6 +412,12 @@ public class LiveEditScreen extends Screen {
         String finalValue = IconPreserver.restoreMissingPuaIcons(line.originalText(), normalized);
         if (!finalValue.equals(line.currentTranslation()) || !TranslationManager.isManualOverride(line.cacheKey())) {
             TranslationManager.putManualOverride(line.cacheKey(), finalValue);
+            if (line.altCacheKey() != null
+                    && !line.altCacheKey().isBlank()
+                    && !line.altCacheKey().equals(line.cacheKey())
+                    && !TranslationManager.isManualOverride(line.altCacheKey())) {
+                TranslationManager.removeCache(line.altCacheKey());
+            }
             TranslationManager.bumpLayoutGeneration();
             LiveEditorManager.invalidateFingerprint();
             TranslationManager.saveDiskCacheAsync();
@@ -417,6 +453,7 @@ public class LiveEditScreen extends Screen {
         this.translating = false;
         this.editBox = null;
         this.aiHintBox = null;
+        this.pendingFocusId = "edit";
         this.clearWidgets();
         this.setFocused(null);
         this.init();
@@ -434,6 +471,7 @@ public class LiveEditScreen extends Screen {
     }
 
     private void relayoutWindow() {
+        this.pendingFocusId = captureFocusId();
         syncDrafts();
         this.clearWidgets();
         this.setFocused(null);

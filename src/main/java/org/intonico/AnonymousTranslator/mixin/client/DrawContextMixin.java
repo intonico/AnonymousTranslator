@@ -1,5 +1,3 @@
-// --- START OF FILE main/java/org/intonico/anonymoustranslator/mixin/client/DrawContextMixin.java ---
-
 package org.intonico.anonymoustranslator.mixin.client;
 
 import java.util.ArrayDeque;
@@ -18,7 +16,6 @@ import org.intonico.anonymoustranslator.ModFilterManager;
 import org.intonico.anonymoustranslator.MultiplayerGuard;
 import org.intonico.anonymoustranslator.TranslationManager;
 import org.intonico.anonymoustranslator.client.BilingualSearchManager;
-import org.intonico.anonymoustranslator.client.ComponentTranslator;
 import org.intonico.anonymoustranslator.client.LiveEditorManager;
 import org.intonico.anonymoustranslator.client.TextLayout;
 import org.spongepowered.asm.mixin.Mixin;
@@ -67,7 +64,7 @@ public abstract class DrawContextMixin {
     private Component anonymoustranslator$drawComponent(Component text) {
         TranslationManager.pushVisible();
         try {
-            return ComponentTranslator.translateComponent(text);
+            return org.intonico.anonymoustranslator.client.ComponentTranslator.translateComponent(text);
         } finally {
             TranslationManager.popVisible();
         }
@@ -281,11 +278,24 @@ public abstract class DrawContextMixin {
         if (!outermost || anonymoustranslator$isTooltipIgnored()) {
             return lines;
         }
-        if (!BilingualSearchManager.isIndexing() && !TranslationManager.isScreenProtectedContext()
-                && !anonymoustranslator$isTooltipFromItemStack()) {
+        boolean fromItem = anonymoustranslator$isTooltipFromItemStack();
+        if (!BilingualSearchManager.isIndexing() && !TranslationManager.isScreenProtectedContext() && !fromItem) {
             anonymoustranslator$captureFormattedList(lines);
         }
-        return TextLayout.translateAndWrapFormatted(lines);
+        List<? extends FormattedText> wrapped = TextLayout.translateAndWrapFormatted(lines);
+        if (fromItem || !MultiplayerGuard.isInspectorEnabled()
+                || BilingualSearchManager.isIndexing() || TranslationManager.isScreenProtectedContext()) {
+            return wrapped;
+        }
+        List<Component> asComponents = new ArrayList<>(wrapped.size());
+        for (FormattedText ft : wrapped) {
+            if (ft instanceof Component c) {
+                asComponents.add(c);
+            } else if (ft != null) {
+                asComponents.add(Component.literal(ft.getString()));
+            }
+        }
+        return anonymoustranslator$maybeAppendGeneralInspector(asComponents);
     }
 
     @Inject(

@@ -45,6 +45,10 @@ public class AnonymousTranslatorConfigScreen extends Screen {
     private int contentDragStartScroll = 0;
     private boolean resetArmed = false;
     private boolean pendingHudReset = false;
+    private boolean hasDraftHudChanges = false;
+    private UiLayoutManager.HudBoxLayout draftStatusHud;
+    private UiLayoutManager.HudBoxLayout draftInspectorHud;
+    private String pendingFocusBoxId = null;
     private String statusBanner = "";
 
     private boolean enabled;
@@ -148,6 +152,8 @@ public class AnonymousTranslatorConfigScreen extends Screen {
         this.mergeTooltipSentences = cfg.mergeTooltipSentences;
         this.showStatusHud = cfg.showStatusHud;
         this.hudAvoidEffects = cfg.hudAvoidEffects;
+        this.draftStatusHud = UiLayoutManager.getStatusHudLayout();
+        this.draftInspectorHud = UiLayoutManager.getInspectorHudLayout();
         this.safeScreenProtection = cfg.safeScreenProtection;
         this.autoDetectSourceLanguage = cfg.autoDetectSourceLanguage;
         this.translateWhileIndexing = cfg.translateWhileIndexing;
@@ -260,6 +266,8 @@ public class AnonymousTranslatorConfigScreen extends Screen {
         );
         addFixedWidget(Button.builder(Component.literal("§c✖ ยกเลิก"), b -> onClose())
                 .bounds(innerX + saveW + hudW + guideW + resetW + btnGap * 4, footerY, cancelW, 18).build());
+
+        restoreFocusedBox();
     }
 
     private <T extends AbstractWidget> T addFixedWidget(T widget) {
@@ -296,6 +304,32 @@ public class AnonymousTranslatorConfigScreen extends Screen {
         }
     }
 
+    private void ensureFocusedWidgetVisible() {
+        GuiEventListener focused = this.getFocused();
+        if (!(focused instanceof AbstractWidget w) || this.maxScroll <= 0) {
+            return;
+        }
+        int idx = this.scrollableWidgets.indexOf(w);
+        if (idx < 0) return;
+
+        int viewTop = scrollAreaTop();
+        int viewBottom = scrollAreaBottom();
+        int relTop = this.window.y() + this.scrollableRelY.get(idx);
+        int curY = relTop - this.scrollOffset;
+        int curBottom = curY + w.getHeight();
+
+        int nextScroll = this.scrollOffset;
+        if (curY < viewTop + 2) {
+            nextScroll = Math.max(0, relTop - (viewTop + 12));
+        } else if (curBottom > viewBottom - 2) {
+            nextScroll = Math.min(this.maxScroll, (relTop + w.getHeight()) - (viewBottom - 4));
+        }
+        if (nextScroll != this.scrollOffset) {
+            this.scrollOffset = nextScroll;
+            applyScrollToWidgets();
+        }
+    }
+
     private void shiftAllWidgets(int dx, int dy) {
         if (dx == 0 && dy == 0) return;
         for (GuiEventListener child : this.children()) {
@@ -307,10 +341,67 @@ public class AnonymousTranslatorConfigScreen extends Screen {
     }
 
     private void relayoutWindow() {
+        this.pendingFocusBoxId = captureFocusedBoxId();
         syncFieldsFromBoxes();
         this.clearWidgets();
         this.setFocused(null);
         this.init();
+    }
+
+    private String captureFocusedBoxId() {
+        GuiEventListener f = this.getFocused();
+        if (f == null) return null;
+        if (f == this.targetLanguageBox) return "targetLanguage";
+        if (f == this.requestDelayBox) return "requestDelay";
+        if (f == this.tooltipMaxWidthBox) return "tooltipMaxWidth";
+        if (f == this.maxBatchSizeBox) return "maxBatchSize";
+        if (f == this.geminiKeyBox) return "geminiKey";
+        if (f == this.geminiModelBox) return "geminiModel";
+        if (f == this.openaiKeyBox) return "openaiKey";
+        if (f == this.openaiModelBox) return "openaiModel";
+        if (f == this.openaiUrlBox) return "openaiUrl";
+        if (f == this.deeplKeyBox) return "deeplKey";
+        if (f == this.localUrlBox) return "localUrl";
+        if (f == this.localModelBox) return "localModel";
+        if (f == this.localApiKeyBox) return "localApiKey";
+        if (f == this.aiTimeoutBox) return "aiTimeout";
+        if (f == this.localTimeoutBox) return "localTimeout";
+        if (f == this.localBatchSizeBox) return "localBatchSize";
+        if (f == this.cloudBatchSizeBox) return "cloudBatchSize";
+        if (f == this.ignoredModsBox) return "ignoredMods";
+        if (f == this.ignoredScreensBox) return "ignoredScreens";
+        return null;
+    }
+
+    private void restoreFocusedBox() {
+        if (this.pendingFocusBoxId == null) return;
+        String id = this.pendingFocusBoxId;
+        this.pendingFocusBoxId = null;
+        EditBox target = switch (id) {
+            case "targetLanguage" -> this.targetLanguageBox;
+            case "requestDelay" -> this.requestDelayBox;
+            case "tooltipMaxWidth" -> this.tooltipMaxWidthBox;
+            case "maxBatchSize" -> this.maxBatchSizeBox;
+            case "geminiKey" -> this.geminiKeyBox;
+            case "geminiModel" -> this.geminiModelBox;
+            case "openaiKey" -> this.openaiKeyBox;
+            case "openaiModel" -> this.openaiModelBox;
+            case "openaiUrl" -> this.openaiUrlBox;
+            case "deeplKey" -> this.deeplKeyBox;
+            case "localUrl" -> this.localUrlBox;
+            case "localModel" -> this.localModelBox;
+            case "localApiKey" -> this.localApiKeyBox;
+            case "aiTimeout" -> this.aiTimeoutBox;
+            case "localTimeout" -> this.localTimeoutBox;
+            case "localBatchSize" -> this.localBatchSizeBox;
+            case "cloudBatchSize" -> this.cloudBatchSizeBox;
+            case "ignoredMods" -> this.ignoredModsBox;
+            case "ignoredScreens" -> this.ignoredScreensBox;
+            default -> null;
+        };
+        if (target != null && target.visible) {
+            this.setFocused(target);
+        }
     }
 
     @Override
@@ -426,6 +517,15 @@ public class AnonymousTranslatorConfigScreen extends Screen {
         return super.mouseScrolled(mouseX, mouseY, delta);
     }
 
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        boolean handled = super.keyPressed(keyCode, scanCode, modifiers);
+        if (keyCode == 258) {
+            ensureFocusedWidgetVisible();
+        }
+        return handled;
+    }
+
     private void addTabButton(int x, int y, int w, String label, int tabIdx) {
         String text = (activeTab == tabIdx) ? "§e§l" + label : "§7" + label;
         Button btn = Button.builder(Component.literal(text), b -> switchTab(tabIdx))
@@ -533,17 +633,27 @@ public class AnonymousTranslatorConfigScreen extends Screen {
 
         y += 19;
         int pGap = 2;
-        int pW = (innerW - pGap * 4) / 5;
+        int pAvail = innerW - pGap * 4;
+        int pW1 = Math.round(pAvail * 0.19f);
+        int pW2 = Math.round(pAvail * 0.22f);
+        int pW3 = Math.round(pAvail * 0.16f);
+        int pW4 = Math.round(pAvail * 0.24f);
+        int pW5 = pAvail - pW1 - pW2 - pW3 - pW4;
+        int px = leftX;
         addScrollWidget(Button.builder(Component.literal("§bOllama"), b -> applyPreset("ollama"))
-                .bounds(leftX, y, pW, 15).build());
-        addScrollWidget(Button.builder(Component.literal("§bLMStudio"), b -> applyPreset("lmstudio"))
-                .bounds(leftX + pW + pGap, y, pW, 15).build());
+                .bounds(px, y, pW1, 15).build());
+        px += pW1 + pGap;
+        addScrollWidget(Button.builder(Component.literal("§bLM Studio"), b -> applyPreset("lmstudio"))
+                .bounds(px, y, pW2, 15).build());
+        px += pW2 + pGap;
         addScrollWidget(Button.builder(Component.literal("§aGroq"), b -> applyPreset("groq"))
-                .bounds(leftX + (pW + pGap) * 2, y, pW, 15).build());
+                .bounds(px, y, pW3, 15).build());
+        px += pW3 + pGap;
         addScrollWidget(Button.builder(Component.literal("§dOpenRouter"), b -> applyPreset("openrouter"))
-                .bounds(leftX + (pW + pGap) * 3, y, pW, 15).build());
+                .bounds(px, y, pW4, 15).build());
+        px += pW4 + pGap;
         addScrollWidget(Button.builder(Component.literal("§eGemini"), b -> applyPreset("gemini"))
-                .bounds(leftX + (pW + pGap) * 4, y, innerW - (pW + pGap) * 4, 15).build());
+                .bounds(px, y, pW5, 15).build());
 
         y += 19;
         addScrollLabel("§7Gemini API Key:", leftX, y, 0xCCCCCC);
@@ -732,6 +842,9 @@ public class AnonymousTranslatorConfigScreen extends Screen {
         this.mergeTooltipSentences = def.mergeTooltipSentences;
         this.showStatusHud = def.showStatusHud;
         this.hudAvoidEffects = def.hudAvoidEffects;
+        this.draftStatusHud = new UiLayoutManager.HudBoxLayout("TOP_RIGHT", 6, 6, 1.0f);
+        this.draftInspectorHud = new UiLayoutManager.HudBoxLayout("TOP_LEFT", 4, 4, 1.0f);
+        this.hasDraftHudChanges = true;
         this.safeScreenProtection = def.safeScreenProtection;
         this.autoDetectSourceLanguage = def.autoDetectSourceLanguage;
         this.translateWhileIndexing = def.translateWhileIndexing;
@@ -836,10 +949,20 @@ public class AnonymousTranslatorConfigScreen extends Screen {
     private void openHudEditor() {
         syncFieldsFromBoxes();
         if (this.minecraft != null) {
-            this.minecraft.setScreen(new HudLayoutEditorScreen(this, this.hudAvoidEffects, savedAvoid -> {
-                this.hudAvoidEffects = savedAvoid;
-                this.pendingHudReset = false;
-            }));
+            this.minecraft.setScreen(new HudLayoutEditorScreen(
+                    this,
+                    this.draftStatusHud,
+                    this.draftInspectorHud,
+                    this.hudAvoidEffects,
+                    result -> {
+                        this.draftStatusHud = result.statusHud();
+                        this.draftInspectorHud = result.inspectorHud();
+                        this.hudAvoidEffects = result.avoidEffects();
+                        this.hasDraftHudChanges = true;
+                        this.pendingHudReset = false;
+                        this.statusBanner = "§b🎨 ปรับ HUD แล้ว (กด '✔ บันทึก' เพื่อเซฟถาวร)";
+                    }
+            ));
         }
     }
 
@@ -1053,6 +1176,7 @@ public class AnonymousTranslatorConfigScreen extends Screen {
         this.scrollbar.dragging = false;
         this.contentDragging = false;
         this.resetArmed = false;
+        this.pendingFocusBoxId = null;
         this.statusBanner = "";
         this.clearWidgets();
         this.setFocused(null);
@@ -1146,13 +1270,18 @@ public class AnonymousTranslatorConfigScreen extends Screen {
         cfg.mergeTooltipSentences = this.mergeTooltipSentences;
         cfg.showStatusHud = this.showStatusHud;
         cfg.hudAvoidEffects = this.hudAvoidEffects;
+
         if (this.pendingHudReset) {
-            cfg.hudAnchor = "TOP_RIGHT";
-            cfg.hudOffsetX = 6;
-            cfg.hudOffsetY = 6;
-            cfg.hudScale = 1.0f;
+            UiLayoutManager.applyStatusHudLayout(new UiLayoutManager.HudBoxLayout("TOP_RIGHT", 6, 6, 1.0f), false);
+            UiLayoutManager.applyInspectorHudLayout(new UiLayoutManager.HudBoxLayout("TOP_LEFT", 4, 4, 1.0f), true);
             this.pendingHudReset = false;
+            this.hasDraftHudChanges = false;
+        } else if (this.hasDraftHudChanges) {
+            UiLayoutManager.applyStatusHudLayout(this.draftStatusHud, false);
+            UiLayoutManager.applyInspectorHudLayout(this.draftInspectorHud, true);
+            this.hasDraftHudChanges = false;
         }
+
         cfg.safeScreenProtection = this.safeScreenProtection;
         cfg.autoDetectSourceLanguage = this.autoDetectSourceLanguage;
         cfg.translateWhileIndexing = this.translateWhileIndexing;

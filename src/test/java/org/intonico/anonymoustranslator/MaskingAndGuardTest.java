@@ -19,6 +19,21 @@ class MaskingAndGuardTest {
     }
 
     @Test
+    void dynamicNumberMaskerMasksGridDimensionsAndSkipsHexLiterals() {
+        DynamicNumberMasker.Result grid = DynamicNumberMasker.mask("Crafting Grid 3x3 and Texture 16x16");
+        assertTrue(grid.hasNumbers());
+        assertEquals("Crafting Grid {{N0}}x{{N1}} and Texture {{N2}}x{{N3}}", grid.template());
+        assertEquals(List.of("3", "3", "16", "16"), grid.numbers());
+        assertEquals("ตารางคราฟต์ 3x3 และเท็กซ์เจอร์ 16x16",
+                DynamicNumberMasker.unmask("ตารางคราฟต์ {{N0}}x{{N1}} และเท็กซ์เจอร์ {{N2}}x{{N3}}", grid));
+
+        DynamicNumberMasker.Result hex = DynamicNumberMasker.mask("Color 0xFF00AA at slot 4");
+        assertTrue(hex.hasNumbers());
+        assertEquals("Color 0xFF00AA at slot {{N0}}", hex.template());
+        assertEquals(List.of("4"), hex.numbers());
+    }
+
+    @Test
     void dynamicNumberMaskerSkipsVersionsOrdinalsColorsAndIds() {
         String text = "§6Version v1.20.1 (1st) {{AT0}} minecraft:iron_ingot %1$s";
         DynamicNumberMasker.Result res = DynamicNumberMasker.mask(text);
@@ -36,15 +51,22 @@ class MaskingAndGuardTest {
     }
 
     @Test
-    void romanNumeralMaskerMasksKeywordsAndMultiCharRomansWithoutFalsePositives() {
+    void romanNumeralMaskerMasksKeywordsAndSkipsTechnicalTrailingLetters() {
         RomanNumeralMasker.Result masked = RomanNumeralMasker.mask("Strength II and Tier IV");
         assertTrue(masked.hasNumerals());
         assertEquals("Strength {{R0}} and Tier {{R1}}", masked.template());
         assertEquals(List.of("II", "IV"), masked.numerals());
         assertEquals("พละกำลัง II และระดับ IV", RomanNumeralMasker.unmask("พละกำลัง {{R0}} และระดับ {{R1}}", masked.numerals()));
 
-        RomanNumeralMasker.Result pronounSafe = RomanNumeralMasker.mask("Press I to open");
-        assertFalse(pronounSafe.hasNumerals());
+        assertFalse(RomanNumeralMasker.mask("Press I to open").hasNumerals());
+        assertFalse(RomanNumeralMasker.mask("Power Input V").hasNumerals());
+        assertFalse(RomanNumeralMasker.mask("Redstone Output V").hasNumerals());
+        assertFalse(RomanNumeralMasker.mask("Inventory Slot I").hasNumerals());
+
+        RomanNumeralMasker.Result tierV = RomanNumeralMasker.mask("Enchantment Tier V");
+        assertTrue(tierV.hasNumerals());
+        assertEquals("Enchantment Tier {{R0}}", tierV.template());
+        assertEquals(List.of("V"), tierV.numerals());
     }
 
     @Test
@@ -66,9 +88,11 @@ class MaskingAndGuardTest {
 
         assertFalse(protectedRes.text().contains("FE/t"));
         assertFalse(protectedRes.text().contains("%s"));
+        assertFalse(protectedRes.text().contains("°C"));
         assertTrue(protectedRes.tokens().size() >= 4);
+        assertEquals("{{AT0}}Uses 1,200 {{AT3}} at 100{{AT1}} for {{AT2}}", protectedRes.text());
 
-        String simulatedAi = "ใช้ {{AT0}} พลังงาน 1,200 ⟦1⟧ ที่ 100[[2]] สำหรับ {{ AT 3 }}";
+        String simulatedAi = "ใช้ {{AT0}} พลังงาน 1,200 ⟦3⟧ ที่ 100[[1]] สำหรับ {{ AT 2 }}";
         assertEquals("ใช้ §a พลังงาน 1,200 FE/t ที่ 100°C สำหรับ %s",
                 PlaceholderGuard.restore(simulatedAi, protectedRes.tokens()));
     }

@@ -1,5 +1,3 @@
-// --- START OF FILE main/java/org/intonico/anonymoustranslator/CacheUpgradeManager.java ---
-
 package org.intonico.anonymoustranslator;
 
 import java.util.ArrayList;
@@ -74,10 +72,11 @@ public final class CacheUpgradeManager {
             return;
         }
 
+        int startEpoch = TranslationManager.cacheEpoch();
         SHOULD_CANCEL = false;
         WORKER.execute(() -> {
             try {
-                runUpgradeProcess(client, targetLang);
+                runUpgradeProcess(client, targetLang, startEpoch);
             } catch (Exception e) {
                 AnonymousTranslator.LOGGER.error("[{}] อัปเกรดคำแปลด้วย AI ขัดข้อง", AnonymousTranslator.DISPLAY_NAME, e);
                 sendChat(client, "§c[AnonymousTranslator] อัปเกรดคำแปลขัดข้อง: " + e.getMessage());
@@ -99,7 +98,12 @@ public final class CacheUpgradeManager {
         sendChat(client, "§c[AnonymousTranslator] ⏹ กำลังสั่งหยุดการอัปเกรดคำแปล...");
     }
 
-    private static void runUpgradeProcess(Minecraft client, String targetLang) throws InterruptedException {
+    private static void runUpgradeProcess(Minecraft client, String targetLang, int startEpoch) throws InterruptedException {
+        if (!TranslationManager.isCacheContextValid(startEpoch, targetLang)) {
+            sendChat(client, "§e[AnonymousTranslator] ⏹ หยุดการอัปเกรดด้วย AI อัตโนมัติ (มีการเปลี่ยนภาษาหรือล้างแคชระหว่างทำงาน)");
+            return;
+        }
+
         List<TranslationManager.UpgradeCandidate> candidates = new ArrayList<>(TranslationManager.collectUpgradeCandidates());
         int total = candidates.size();
         if (total == 0) {
@@ -120,16 +124,27 @@ public final class CacheUpgradeManager {
         int upgradedSinceFlush = 0;
         int consecutiveFailures = 0;
         boolean aborted = false;
+        boolean abortedByContextChange = false;
 
         int i = 0;
         while (i < total) {
+            if (!TranslationManager.isCacheContextValid(startEpoch, targetLang)) {
+                abortedByContextChange = true;
+                break;
+            }
             if (SHOULD_CANCEL) {
                 sendChat(client, "§c[AnonymousTranslator] หยุดการอัปเกรดแล้ว (อัปเกรดไป §e" + upgradedCount + "§c/" + total + " รายการ)");
                 break;
             }
 
-            while (!SHOULD_CANCEL && TranslationManager.getActiveQueueSize() > 0) {
+            while (!SHOULD_CANCEL
+                    && TranslationManager.isCacheContextValid(startEpoch, targetLang)
+                    && TranslationManager.getActiveQueueSize() > 0) {
                 Thread.sleep(250L);
+            }
+            if (!TranslationManager.isCacheContextValid(startEpoch, targetLang)) {
+                abortedByContextChange = true;
+                break;
             }
             if (SHOULD_CANCEL) {
                 sendChat(client, "§c[AnonymousTranslator] หยุดการอัปเกรดแล้ว (อัปเกรดไป §e" + upgradedCount + "§c/" + total + " รายการ)");
@@ -155,6 +170,11 @@ public final class CacheUpgradeManager {
             }
 
             List<List<String>> roundResults = executeUpgradeRound(roundChunks, targetLang);
+
+            if (!TranslationManager.isCacheContextValid(startEpoch, targetLang)) {
+                abortedByContextChange = true;
+                break;
+            }
 
             boolean allNull = true;
             for (List<String> r : roundResults) {
@@ -184,6 +204,10 @@ public final class CacheUpgradeManager {
             int prevCompleted = completed;
 
             for (int cIdx = 0; cIdx < roundChunks.size(); cIdx++) {
+                if (!TranslationManager.isCacheContextValid(startEpoch, targetLang)) {
+                    abortedByContextChange = true;
+                    break;
+                }
                 List<TranslationManager.UpgradeCandidate> chunk = roundChunks.get(cIdx);
                 List<String> translatedList = roundResults.get(cIdx);
                 if (translatedList == null) {
@@ -221,6 +245,10 @@ public final class CacheUpgradeManager {
                 completed += chunk.size();
             }
 
+            if (abortedByContextChange) {
+                break;
+            }
+
             i = cursor;
 
             double elapsedSec = Math.max(0.5, (System.currentTimeMillis() - startMs) / 1000.0);
@@ -251,7 +279,12 @@ public final class CacheUpgradeManager {
             Thread.sleep(pauseMs);
         }
 
-        if (upgradedCount > 0) {
+        if (abortedByContextChange) {
+            sendChat(client, "§e[AnonymousTranslator] ⏹ หยุดการอัปเกรดด้วย AI อัตโนมัติ (มีการเปลี่ยนภาษาหรือล้างแคชระหว่างทำงาน)");
+            return;
+        }
+
+        if (upgradedCount > 0 && TranslationManager.isCacheContextValid(startEpoch, targetLang)) {
             ComponentTranslator.clearMultiSpanCache();
             TextLayout.clearWrapCache();
             TranslationManager.bumpLayoutGeneration();

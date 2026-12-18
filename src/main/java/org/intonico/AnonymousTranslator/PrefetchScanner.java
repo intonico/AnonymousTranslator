@@ -796,8 +796,23 @@ public final class PrefetchScanner {
                         case 'n' -> sb.append('\n');
                         case 't' -> sb.append('\t');
                         case 'r' -> sb.append('\r');
+                        case 'b' -> sb.append('\b');
+                        case 'f' -> sb.append('\f');
+                        case 'u' -> {
+                            if (pos + 4 <= src.length()) {
+                                String hex = src.substring(pos, pos + 4);
+                                try {
+                                    sb.append((char) Integer.parseInt(hex, 16));
+                                    pos += 4;
+                                } catch (NumberFormatException ignored) {
+                                    sb.append("\\u");
+                                }
+                            } else {
+                                sb.append("\\u");
+                            }
+                        }
                         case '\\', '"', '\'' -> sb.append(next);
-                        default -> sb.append('\\').append(next);
+                        default -> sb.append(next);
                     }
                 } else if (c == quote) {
                     break;

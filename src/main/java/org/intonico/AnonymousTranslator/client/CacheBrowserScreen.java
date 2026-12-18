@@ -1,5 +1,3 @@
-// --- START OF FILE main/java/org/intonico/anonymoustranslator/client/CacheBrowserScreen.java ---
-
 package org.intonico.anonymoustranslator.client;
 
 import java.util.ArrayList;
@@ -52,6 +50,7 @@ public class CacheBrowserScreen extends Screen {
     private boolean hasEditDraft = false;
     private String findDraft = "";
     private String replaceDraft = "";
+    private String pendingFocusId = "search";
     private String statusText = "";
 
     private EditBox searchBox;
@@ -242,7 +241,7 @@ public class CacheBrowserScreen extends Screen {
         }
 
         recomputeMaxScroll();
-        this.setInitialFocus(this.searchBox);
+        restoreFocusAfterInit();
     }
 
     private void syncDraftsFromBoxes() {
@@ -250,6 +249,30 @@ public class CacheBrowserScreen extends Screen {
         if (this.editBox != null) this.editDraft = this.editBox.getValue();
         if (this.findBox != null) this.findDraft = this.findBox.getValue();
         if (this.replaceBox != null) this.replaceDraft = this.replaceBox.getValue();
+    }
+
+    private String captureFocusId() {
+        GuiEventListener f = this.getFocused();
+        if (f == this.editBox) return "edit";
+        if (f == this.findBox) return "find";
+        if (f == this.replaceBox) return "replace";
+        if (f == this.searchBox) return "search";
+        return null;
+    }
+
+    private void restoreFocusAfterInit() {
+        String id = this.pendingFocusId;
+        this.pendingFocusId = null;
+        EditBox target = switch (id != null ? id : "") {
+            case "edit" -> this.editBox;
+            case "find" -> this.findBox;
+            case "replace" -> this.replaceBox;
+            case "search" -> this.searchBox;
+            default -> null;
+        };
+        if (target != null) {
+            this.setInitialFocus(target);
+        }
     }
 
     private String tierFilterLabel() {
@@ -294,6 +317,7 @@ public class CacheBrowserScreen extends Screen {
         this.listDragging = false;
         this.listDragMoved = false;
         this.pendingClickIndex = -1;
+        this.pendingFocusId = this.replaceMode ? "find" : "search";
         this.statusText = "";
         this.clearWidgets();
         this.setFocused(null);
@@ -415,6 +439,14 @@ public class CacheBrowserScreen extends Screen {
             return;
         }
         String normalized = DynamicNumberMasker.normalizeTokens(rawNew);
+        if (normalized.contains("{{AT") || normalized.contains("{{TC") || normalized.contains("⟦")) {
+            this.statusText = "§c⚠ ห้ามมีโทเคน {{AT}} / {{TC}} ที่ยังไม่สมบูรณ์ในคำแปล!";
+            return;
+        }
+        if (hasMalformedMultiSpanTag(sel.cacheKey(), normalized)) {
+            this.statusText = "§c⚠ แท็กสี Multi-span §x§4§1§5§4§0§... ไม่สมบูรณ์ (ลองแก้ผ่าน Alt+T แทน)";
+            return;
+        }
         if (!DynamicNumberMasker.preservesAllTokens(sel.cacheKey(), normalized)) {
             this.statusText = "§c⚠ ห้ามลบโทเคน {{N0}} / {{R0}} ออกจากคำแปล!";
             return;
@@ -435,6 +467,19 @@ public class CacheBrowserScreen extends Screen {
         reloadSnapshot();
         reselectKey(keptKey);
         this.statusText = "§a✔ บันทึกคำแปลแก้เองแล้ว!";
+    }
+
+    private static boolean hasMalformedMultiSpanTag(String key, String value) {
+        boolean keyTagged = key.contains("§x§4§1§5§4") || key.contains("§x§7§C§A§F");
+        boolean valTagged = value.contains("§x§4§1§5§4") || value.contains("§x§7§C§A§F");
+        if (!valTagged) {
+            return false;
+        }
+        if (!keyTagged) {
+            return true;
+        }
+        String stripped = ComponentTranslator.stripSpanTags(value);
+        return stripped.contains("§x§4§1§5§4") || stripped.contains("§x§7§C§A§F");
     }
 
     private void deleteSelectedEntry() {
@@ -528,6 +573,7 @@ public class CacheBrowserScreen extends Screen {
     }
 
     private void relayoutWindow() {
+        this.pendingFocusId = captureFocusId();
         syncDraftsFromBoxes();
         this.clearWidgets();
         this.setFocused(null);
@@ -651,12 +697,14 @@ public class CacheBrowserScreen extends Screen {
             saveSelectedEdit();
             return true;
         }
-        if ((keyCode == 264 || keyCode == 265) && !filtered.isEmpty()) {
+        if ((keyCode == 264 || keyCode == 265 || keyCode == 266 || keyCode == 267) && !filtered.isEmpty()) {
+            int step = (keyCode == 266 || keyCode == 267) ? 6 : 1;
+            boolean down = (keyCode == 264 || keyCode == 267);
             int nextIdx;
             if (this.selectedIndex < 0 || this.selectedIndex >= filtered.size()) {
-                nextIdx = (keyCode == 264) ? 0 : (filtered.size() - 1);
+                nextIdx = down ? 0 : (filtered.size() - 1);
             } else {
-                int delta = (keyCode == 264) ? 1 : -1;
+                int delta = down ? step : -step;
                 nextIdx = Math.max(0, Math.min(filtered.size() - 1, this.selectedIndex + delta));
             }
             selectListRow(nextIdx);

@@ -310,6 +310,7 @@ public final class ComponentTranslator {
     private static Component rebuildIconOverride(List<RawSpan> rawSpans, String overrideText) {
         Style firstTextStyle = Style.EMPTY;
         StringBuilder leadIcons = new StringBuilder();
+        StringBuilder trailIcons = new StringBuilder();
         List<RawSpan> leadSpans = new ArrayList<>();
         List<RawSpan> trailSpans = new ArrayList<>();
         boolean seenText = false;
@@ -321,6 +322,7 @@ public final class ComponentTranslator {
                     leadIcons.append(span.text());
                 } else {
                     trailSpans.add(span);
+                    trailIcons.append(span.text());
                 }
             } else {
                 if (!seenText) {
@@ -328,10 +330,19 @@ public final class ComponentTranslator {
                 }
                 seenText = true;
                 trailSpans.clear();
+                trailIcons.setLength(0);
             }
         }
 
         String body = stripPuaGlyphs(overrideText).trim();
+        String leadNonPua = stripPuaGlyphs(leadIcons.toString()).trim();
+        if (!leadNonPua.isEmpty() && body.startsWith(leadNonPua)) {
+            body = body.substring(leadNonPua.length()).trim();
+        }
+        String trailNonPua = stripPuaGlyphs(trailIcons.toString()).trim();
+        if (!trailNonPua.isEmpty() && body.endsWith(trailNonPua)) {
+            body = body.substring(0, body.length() - trailNonPua.length()).trim();
+        }
         if (body.isEmpty()) {
             return null;
         }
@@ -340,10 +351,13 @@ public final class ComponentTranslator {
         for (RawSpan icon : leadSpans) {
             out.append(Component.literal(icon.text()).setStyle(icon.style()));
         }
-        if (leadIcons.length() > 0 && !body.startsWith(" ")) {
+        boolean leadEndsSpace = leadIcons.length() > 0 && Character.isWhitespace(leadIcons.charAt(leadIcons.length() - 1));
+        boolean trailStartsSpace = trailIcons.length() > 0 && Character.isWhitespace(trailIcons.charAt(0));
+
+        if (!leadSpans.isEmpty() && !leadEndsSpace && !body.startsWith(" ")) {
             body = " " + body;
         }
-        if (!trailSpans.isEmpty() && !body.endsWith(" ")) {
+        if (!trailSpans.isEmpty() && !trailStartsSpace && !body.endsWith(" ")) {
             body = body + " ";
         }
         out.append(Component.literal(body).setStyle(TranslationManager.readableStyle(firstTextStyle, body)));

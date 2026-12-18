@@ -1,5 +1,3 @@
-// --- START OF FILE main/java/org/intonico/anonymoustranslator/GoogleTranslator.java ---
-
 package org.intonico.anonymoustranslator;
 
 import com.google.gson.JsonArray;
@@ -15,6 +13,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import org.intonico.anonymoustranslator.client.TranslationStatusHud;
 
 public final class GoogleTranslator {
@@ -166,7 +165,7 @@ public final class GoogleTranslator {
             return (single == null) ? null : List.of(single);
         }
 
-        String sourceLang = resolveSourceLang(protectedTexts);
+        String sourceLang = resolveSourceLang(protectedTexts, targetLang);
 
         if (!isEndpointOnCooldown(0) && totalMultiQEncodedLength(protectedTexts) <= MAX_POST_ENCODED_LENGTH) {
             List<String> multiRes = postClients5Multi(protectedTexts, sourceLang, targetLang);
@@ -342,7 +341,10 @@ public final class GoogleTranslator {
         return chunks;
     }
 
-    private static String resolveSourceLang(List<String> texts) {
+    private static String resolveSourceLang(List<String> texts, String targetLang) {
+        if (targetLang != null && targetLang.toLowerCase(Locale.ROOT).startsWith("en")) {
+            return "auto";
+        }
         if (!AnonymousTranslatorConfig.get().autoDetectSourceLanguage) {
             return "en";
         }
@@ -373,7 +375,7 @@ public final class GoogleTranslator {
 
     private static String translateSingleOrNull(String text, String targetLang) {
         if (isBackingOff()) return null;
-        String sourceLang = resolveSourceLang(List.of(text));
+        String sourceLang = resolveSourceLang(List.of(text), targetLang);
 
         if (!isEndpointOnCooldown(0)) {
             List<String> res = postClients5Multi(List.of(text), sourceLang, targetLang);

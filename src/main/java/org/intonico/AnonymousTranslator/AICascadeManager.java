@@ -1,5 +1,3 @@
-// --- START OF FILE main/java/org/intonico/anonymoustranslator/AICascadeManager.java ---
-
 package org.intonico.anonymoustranslator;
 
 import com.google.gson.Gson;
@@ -269,14 +267,20 @@ public class AICascadeManager {
         }
     }
 
-    private static boolean isRetiredGeminiModel(String model) {
+    static boolean isRetiredGeminiModel(String model) {
         if (model == null || model.isBlank()) return true;
         String m = model.trim().toLowerCase(Locale.ROOT);
-        return m.equals("gemini-1.5-flash")
-                || m.equals("gemini-1.5-pro")
-                || m.equals("gemini-2.0-flash")
-                || m.equals("gemini-2.0-flash-lite")
-                || m.equals("gemini-2.0-flash-exp");
+        if (m.startsWith("models/")) {
+            m = m.substring("models/".length()).trim();
+        }
+        return m.equals("gemini-pro")
+                || m.startsWith("gemini-1.0-")
+                || m.startsWith("gemini-1.5-")
+                || m.startsWith("gemini-2.0-")
+                || m.equals("gemini-2.5-flash")
+                || m.equals("gemini-2.5-pro")
+                || m.startsWith("gemini-2.5-flash-preview")
+                || m.startsWith("gemini-2.5-pro-preview");
     }
 
     public static List<String> translateBatch(List<String> texts, String targetLang) {
@@ -367,19 +371,30 @@ public class AICascadeManager {
         AIConfigFile cfg = config;
         int n = entries.size();
         List<String> rawTexts = new ArrayList<>(n);
+        List<PlaceholderGuard.EdgeFormatting> aiEdges = new ArrayList<>(n);
         List<PlaceholderGuard.Result> aiGuarded = new ArrayList<>(n);
         List<TranslationEntry> aiEntries = new ArrayList<>(n);
+        boolean anyNonBlankCore = false;
 
         for (TranslationEntry entry : entries) {
             String raw = (entry.text() == null) ? "" : entry.text();
             rawTexts.add(raw);
-            PlaceholderGuard.Result g = PlaceholderGuard.protectForAI(raw);
+            PlaceholderGuard.EdgeFormatting edge = PlaceholderGuard.extractEdgeFormatting(raw);
+            aiEdges.add(edge);
+            PlaceholderGuard.Result g = PlaceholderGuard.protectForAI(edge.core());
             aiGuarded.add(g);
+            if (!g.text().isBlank()) {
+                anyNonBlankCore = true;
+            }
             String ctx = entry.context();
             if (customHint != null && !customHint.isBlank()) {
                 ctx = ((ctx == null || ctx.isBlank()) ? "game" : ctx) + " | instruction: " + customHint;
             }
             aiEntries.add(new TranslationEntry(ctx, g.text()));
+        }
+
+        if (!anyNonBlankCore) {
+            return new BatchResult(Arrays.asList(new String[n]), new boolean[n]);
         }
 
         String glossaryHints = GlossaryManager.extractRelevantHints(rawTexts, targetLang);
@@ -397,7 +412,7 @@ public class AICascadeManager {
             }
 
             if (!hasAnyResult(rawResult) && !cfg.preferLlmOverDeepL && isKeyAvailable("deepl", cfg.deeplApiKey, true)) {
-                fallbackPreps = buildFallbackPreps(rawTexts, targetLang);
+                fallbackPreps = buildFallbackPreps(aiEdges, targetLang);
                 fallbackTexts = extractFallbackTexts(fallbackPreps);
                 List<String> deeplOut = callDeepL(cfg, fallbackTexts, targetLang, true).translations();
                 if (hasAnyResult(deeplOut)) {
@@ -415,7 +430,7 @@ public class AICascadeManager {
             }
 
             if (!hasAnyResult(rawResult) && cfg.preferLlmOverDeepL && isKeyAvailable("deepl", cfg.deeplApiKey, true)) {
-                fallbackPreps = buildFallbackPreps(rawTexts, targetLang);
+                fallbackPreps = buildFallbackPreGuardedIfNeeded(fallbackPreps, aiEdges, targetLang);
                 fallbackTexts = extractFallbackTexts(fallbackPreps);
                 List<String> deeplOut = callDeepL(cfg, fallbackTexts, targetLang, true).translations();
                 if (hasAnyResult(deeplOut)) {
@@ -442,16 +457,12 @@ public class AICascadeManager {
             if (!allowGoogleFallback) {
                 return null;
             }
-            if (fallbackPreps == null) {
-                fallbackPreps = buildFallbackPreps(rawTexts, targetLang);
-                fallbackTexts = extractFallbackTexts(fallbackPreps);
-            }
+            fallbackPreps = buildFallbackPreGuardedIfNeeded(fallbackPreps, aiEdges, targetLang);
+            fallbackTexts = extractFallbackTexts(fallbackPreps);
             rawResult = translateWithRulesAndGoogle(entries, rawTexts, fallbackTexts, targetLang, usedFallbackTokens, alreadyRestored, fromAi);
         } else if (allowGoogleFallback && hasAnyBlank(rawResult, n)) {
-            if (fallbackPreps == null) {
-                fallbackPreps = buildFallbackPreps(rawTexts, targetLang);
-                fallbackTexts = extractFallbackTexts(fallbackPreps);
-            }
+            fallbackPreps = buildFallbackPreGuardedIfNeeded(fallbackPreps, aiEdges, targetLang);
+            fallbackTexts = extractFallbackTexts(fallbackPreps);
             rawResult = fillMissingWithRulesAndGoogle(entries, rawTexts, rawResult, fallbackTexts, targetLang, usedFallbackTokens, alreadyRestored, fromAi);
         }
 
@@ -464,7 +475,7 @@ public class AICascadeManager {
 
         for (int i = 0; i < n; i++) {
             String rawOut = (i < rawResult.size()) ? rawResult.get(i) : null;
-            if (rawOut == null || rawOut.isBlank()) {
+            if (rawOut == null || rawOut.isBlank() || aiEdges.get(i).core().isBlank()) {
                 restored.add(null);
             } else {
                 String fullRestored;
@@ -476,7 +487,10 @@ public class AICascadeManager {
                             + PlaceholderGuard.restore(rawOut, prep.guarded().tokens())
                             + prep.edge().suffix();
                 } else {
-                    fullRestored = PlaceholderGuard.restore(rawOut, aiGuarded.get(i).tokens());
+                    PlaceholderGuard.EdgeFormatting edge = aiEdges.get(i);
+                    fullRestored = edge.prefix()
+                            + PlaceholderGuard.restore(rawOut, aiGuarded.get(i).tokens())
+                            + edge.suffix();
                 }
 
                 String edgePreserved = PlaceholderGuard.preserveEdgeSpaces(rawTexts.get(i), fullRestored);
@@ -494,9 +508,7 @@ public class AICascadeManager {
         }
 
         if (!suspectGoogleRetryIdx.isEmpty()) {
-            if (fallbackPreps == null) {
-                fallbackPreps = buildFallbackPreps(rawTexts, targetLang);
-            }
+            fallbackPreps = buildFallbackPreGuardedIfNeeded(fallbackPreps, aiEdges, targetLang);
             List<Integer> googleRescueIndices = new ArrayList<>();
             List<String> googleRescueTexts = new ArrayList<>();
 
@@ -724,7 +736,8 @@ public class AICascadeManager {
         }
 
         String rawSample = "Iron Sword";
-        PlaceholderGuard.Result g = PlaceholderGuard.protectForAI(rawSample);
+        PlaceholderGuard.EdgeFormatting edge = PlaceholderGuard.extractEdgeFormatting(rawSample);
+        PlaceholderGuard.Result g = PlaceholderGuard.protectForAI(edge.core());
         List<TranslationEntry> sample = List.of(new TranslationEntry("item: weapon (minecraft)", g.text()));
         String hints = GlossaryManager.extractRelevantHints(List.of(rawSample), targetLang);
 
@@ -733,7 +746,8 @@ public class AICascadeManager {
         if (cfg.localAiFirst && cfg.enableLocalAI) {
             AttemptOutcome out = callLocalAI(cfg, sample, targetLang, hints, false);
             if (hasAnyResult(out.translations())) {
-                String trans = ThaiPostProcessor.polish(rawSample, PlaceholderGuard.restore(out.translations().get(0), g.tokens()), targetLang);
+                String restored = edge.prefix() + PlaceholderGuard.restore(out.translations().get(0), g.tokens()) + edge.suffix();
+                String trans = ThaiPostProcessor.polish(rawSample, restored, targetLang);
                 if (!ThaiPostProcessor.isSuspectTranslation(rawSample, trans, targetLang)) {
                     return new ProviderTestResult(true, "Local AI (" + cfg.localAiModel + ")", trans, "", System.currentTimeMillis() - totalStart);
                 }
@@ -756,7 +770,8 @@ public class AICascadeManager {
         if (cfg.geminiApiKey != null && !cfg.geminiApiKey.isBlank()) {
             AttemptOutcome out = callGemini(cfg, sample, targetLang, hints, false);
             if (hasAnyResult(out.translations())) {
-                String trans = ThaiPostProcessor.polish(rawSample, PlaceholderGuard.restore(out.translations().get(0), g.tokens()), targetLang);
+                String restored = edge.prefix() + PlaceholderGuard.restore(out.translations().get(0), g.tokens()) + edge.suffix();
+                String trans = ThaiPostProcessor.polish(rawSample, restored, targetLang);
                 String label = "Gemini (" + cfg.geminiModel + ")" + (attemptedErrors.isEmpty() ? "" : " [สำรอง]");
                 return new ProviderTestResult(true, label, trans, "", System.currentTimeMillis() - totalStart);
             }
@@ -766,7 +781,8 @@ public class AICascadeManager {
         if (isOpenAIAvailable(cfg, false)) {
             AttemptOutcome out = callOpenAI(cfg, sample, targetLang, hints, false);
             if (hasAnyResult(out.translations())) {
-                String trans = ThaiPostProcessor.polish(rawSample, PlaceholderGuard.restore(out.translations().get(0), g.tokens()), targetLang);
+                String restored = edge.prefix() + PlaceholderGuard.restore(out.translations().get(0), g.tokens()) + edge.suffix();
+                String trans = ThaiPostProcessor.polish(rawSample, restored, targetLang);
                 String label = "OpenAI/Compat (" + cfg.openaiModel + ")" + (attemptedErrors.isEmpty() ? "" : " [สำรอง]");
                 return new ProviderTestResult(true, label, trans, "", System.currentTimeMillis() - totalStart);
             }
@@ -786,7 +802,8 @@ public class AICascadeManager {
         if (!cfg.localAiFirst && cfg.enableLocalAI) {
             AttemptOutcome out = callLocalAI(cfg, sample, targetLang, hints, false);
             if (hasAnyResult(out.translations())) {
-                String trans = ThaiPostProcessor.polish(rawSample, PlaceholderGuard.restore(out.translations().get(0), g.tokens()), targetLang);
+                String restored = edge.prefix() + PlaceholderGuard.restore(out.translations().get(0), g.tokens()) + edge.suffix();
+                String trans = ThaiPostProcessor.polish(rawSample, restored, targetLang);
                 if (!ThaiPostProcessor.isSuspectTranslation(rawSample, trans, targetLang)) {
                     String label = "Local AI (" + cfg.localAiModel + ")" + (attemptedErrors.isEmpty() ? "" : " [สำรอง]");
                     return new ProviderTestResult(true, label, trans, "", System.currentTimeMillis() - totalStart);
@@ -807,10 +824,15 @@ public class AICascadeManager {
         return (err == null || err.isBlank()) ? "ไม่ได้รับคำแปล" : err;
     }
 
-    private static List<FallbackPrep> buildFallbackPreps(List<String> rawTexts, String targetLang) {
-        List<FallbackPrep> list = new ArrayList<>(rawTexts.size());
-        for (String raw : rawTexts) {
-            PlaceholderGuard.EdgeFormatting edge = PlaceholderGuard.extractEdgeFormatting(raw);
+    private static List<FallbackPrep> buildFallbackPreGuardedIfNeeded(
+            List<FallbackPrep> existing, List<PlaceholderGuard.EdgeFormatting> edges, String targetLang
+    ) {
+        return (existing != null) ? existing : buildFallbackPreps(edges, targetLang);
+    }
+
+    private static List<FallbackPrep> buildFallbackPreps(List<PlaceholderGuard.EdgeFormatting> edges, String targetLang) {
+        List<FallbackPrep> list = new ArrayList<>(edges.size());
+        for (PlaceholderGuard.EdgeFormatting edge : edges) {
             PlaceholderGuard.Result guarded = PlaceholderGuard.protect(edge.core(), targetLang);
             list.add(new FallbackPrep(edge, guarded));
         }
@@ -1159,11 +1181,16 @@ public class AICascadeManager {
                 model = model.substring("models/".length()).trim();
                 if (model.isEmpty()) model = DEFAULT_GEMINI_MODEL;
             }
+            if (model.indexOf('/') >= 0 || model.indexOf('?') >= 0 || model.indexOf('#') >= 0 || model.contains("..")) {
+                if (applyCooldown) setCooldown("gemini", 15, "ชื่อโมเดลมีอักขระผิดรูป");
+                return new AttemptOutcome(null, "ชื่อโมเดลมีรูปแบบไม่ถูกต้อง");
+            }
             String key = (cfg.geminiApiKey == null) ? "" : cfg.geminiApiKey.trim();
             if (key.isEmpty()) return new AttemptOutcome(null, "ยังไม่ได้ใส่ API Key");
 
+            String encodedModel = URLEncoder.encode(model, StandardCharsets.UTF_8).replace("+", "%20");
             String url = "https://generativelanguage.googleapis.com/v1beta/models/"
-                    + URLEncoder.encode(model, StandardCharsets.UTF_8)
+                    + encodedModel
                     + ":generateContent";
 
             URI uri = parseHttpUri(url);
@@ -1243,9 +1270,7 @@ public class AICascadeManager {
     private static String resolveGeminiThinkingLevel(String model) {
         if (model == null) return null;
         String lower = model.trim().toLowerCase(Locale.ROOT);
-        if (lower.startsWith("gemini-3.5-flash")
-                || lower.startsWith("gemini-3.6-flash")
-                || lower.startsWith("gemini-3.1-flash-lite")) {
+        if (lower.startsWith("gemini-3.") && (lower.contains("flash-lite") || lower.contains("flash"))) {
             return "MINIMAL";
         }
         if (lower.startsWith("gemini-3.") || lower.startsWith("gemini-4")) {
@@ -1424,7 +1449,8 @@ public class AICascadeManager {
     private static boolean isReasoningModel(String model) {
         if (model == null) return false;
         String lower = model.trim().toLowerCase(Locale.ROOT);
-        return lower.startsWith("o1") || lower.startsWith("o3") || lower.startsWith("o4") || lower.startsWith("gpt-5");
+        return lower.startsWith("o1") || lower.startsWith("o3") || lower.startsWith("o4") || lower.startsWith("o5")
+                || lower.startsWith("gpt-5") || lower.startsWith("gpt-6");
     }
 
     private static HttpResponse<String> sendChatCompletionsRequest(
@@ -1514,7 +1540,7 @@ public class AICascadeManager {
         JsonObject json = root.getAsJsonObject();
         if (!json.has("choices") || !json.get("choices").isJsonArray()) return null;
         JsonArray choices = json.getAsJsonArray("choices");
-        if (choices.isEmpty() || !choices.get(0).isJsonObject()) return null;
+        if (choices.isEmpty() || !candidatesObjectPresent(choices)) return null;
         JsonObject first = choices.get(0).getAsJsonObject();
         if (!first.has("message") || !first.get("message").isJsonObject()) return null;
         JsonObject msg = first.getAsJsonObject("message");
@@ -1522,6 +1548,10 @@ public class AICascadeManager {
             return msg.get("content").getAsString();
         }
         return null;
+    }
+
+    private static boolean candidatesObjectPresent(JsonArray arr) {
+        return arr.get(0).isJsonObject();
     }
 
     private static String extractOllamaNativeContent(String body) {
@@ -1678,7 +1708,8 @@ public class AICascadeManager {
             boolean oneBasedShift = explicitCount > 0
                     && !hasZeroId
                     && minExplicitId == 1
-                    && maxExplicitId == expectedSize;
+                    && (maxExplicitId == expectedSize
+                    || (explicitCount >= 2 && maxExplicitId <= expectedSize && maxExplicitId == explicitCount));
 
             String[] mapped = new String[expectedSize];
             int hitCount = 0;

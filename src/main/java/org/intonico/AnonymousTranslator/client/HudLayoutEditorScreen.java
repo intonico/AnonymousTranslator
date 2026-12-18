@@ -1,11 +1,10 @@
-// --- START OF FILE main/java/org/intonico/anonymoustranslator/client/HudLayoutEditorScreen.java ---
-
 package org.intonico.anonymoustranslator.client;
 
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
@@ -28,8 +27,15 @@ public class HudLayoutEditorScreen extends Screen {
     );
     private static final String SAMPLE_INSPECTOR = "§6🔍 Inspector §7| จอ: §fInventoryScreen §8(/at ignore screen InventoryScreen)";
 
+    public record HudDraftResult(
+            UiLayoutManager.HudBoxLayout statusHud,
+            UiLayoutManager.HudBoxLayout inspectorHud,
+            boolean avoidEffects
+    ) {}
+
     private final Screen parent;
-    private final Consumer<Boolean> onSavedAvoidEffects;
+    private final Consumer<HudDraftResult> onDraftSaved;
+    private final boolean persistImmediately;
     private UiLayoutManager.HudBoxLayout statusDraft;
     private UiLayoutManager.HudBoxLayout inspectorDraft;
     private boolean avoidEffectsDraft;
@@ -55,77 +61,129 @@ public class HudLayoutEditorScreen extends Screen {
     public HudLayoutEditorScreen(Screen parent, boolean initialAvoidEffects, Consumer<Boolean> onSavedAvoidEffects) {
         super(Component.literal("AnonymousTranslator HUD Layout Editor"));
         this.parent = parent;
-        this.statusDraft = UiLayoutManager.getStatusHudLayout();
-        this.inspectorDraft = UiLayoutManager.getInspectorHudLayout();
+        this.persistImmediately = true;
+        this.statusDraft = copyHudLayout(UiLayoutManager.getStatusHudLayout());
+        this.inspectorDraft = copyHudLayout(UiLayoutManager.getInspectorHudLayout());
         this.avoidEffectsDraft = initialAvoidEffects;
-        this.onSavedAvoidEffects = onSavedAvoidEffects;
+        this.onDraftSaved = (onSavedAvoidEffects == null)
+                ? null
+                : result -> onSavedAvoidEffects.accept(result.avoidEffects());
+    }
+
+    public HudLayoutEditorScreen(
+            Screen parent,
+            UiLayoutManager.HudBoxLayout initialStatus,
+            UiLayoutManager.HudBoxLayout initialInspector,
+            boolean initialAvoidEffects,
+            Consumer<HudDraftResult> onDraftSaved
+    ) {
+        super(Component.literal("AnonymousTranslator HUD Layout Editor"));
+        this.parent = parent;
+        this.persistImmediately = (onDraftSaved == null);
+        this.statusDraft = copyHudLayout(initialStatus != null ? initialStatus : UiLayoutManager.getStatusHudLayout());
+        this.inspectorDraft = copyHudLayout(initialInspector != null ? initialInspector : UiLayoutManager.getInspectorHudLayout());
+        this.avoidEffectsDraft = initialAvoidEffects;
+        this.onDraftSaved = onDraftSaved;
+    }
+
+    private static UiLayoutManager.HudBoxLayout copyHudLayout(UiLayoutManager.HudBoxLayout src) {
+        return new UiLayoutManager.HudBoxLayout(src.anchor, src.offsetX, src.offsetY, src.scale);
+    }
+
+    private int toolbarWidth() {
+        return Math.min(304, Math.max(220, this.width - 8));
     }
 
     @Override
     protected void init() {
         this.setFocused(null);
-        int panelW = 304;
+        int panelW = toolbarWidth();
         int panelX = (this.width - panelW) / 2;
         int panelY = this.toolbarAtTop ? 8 : Math.max(8, this.height - 52);
 
+        int innerX = panelX + 4;
+        int innerW = panelW - 8;
+
+        int gap1 = 2;
+        int scaleBtnW = 20;
+        int flipBtnW = 20;
+        int flexW1 = Math.max(60, innerW - scaleBtnW * 2 - flipBtnW - gap1 * 5);
+        int targetW = Math.round(flexW1 * 0.54f);
+        int previewW = Math.round(flexW1 * 0.30f);
+        int gridW = flexW1 - targetW - previewW;
+
+        int x1 = innerX;
         this.targetBtn = this.addRenderableWidget(
                 Button.builder(Component.literal(targetBtnLabel()), b -> {
                     this.selectedTarget = (this.selectedTarget == TARGET_STATUS) ? TARGET_INSPECTOR : TARGET_STATUS;
                     b.setMessage(Component.literal(targetBtnLabel()));
-                }).bounds(panelX + 4, panelY + 4, 118, 17).build()
+                }).bounds(x1, panelY + 4, targetW, 17).build()
         );
+        x1 += targetW + gap1;
 
         this.addRenderableWidget(
                 Button.builder(Component.literal("§c-"), b -> adjustScale(-0.1f))
-                        .bounds(panelX + 125, panelY + 4, 22, 17).build()
+                        .bounds(x1, panelY + 4, scaleBtnW, 17).build()
         );
+        x1 += scaleBtnW + gap1;
+
         this.addRenderableWidget(
                 Button.builder(Component.literal("§a+"), b -> adjustScale(0.1f))
-                        .bounds(panelX + 149, panelY + 4, 22, 17).build()
+                        .bounds(x1, panelY + 4, scaleBtnW, 17).build()
         );
+        x1 += scaleBtnW + gap1;
 
         this.previewBtn = this.addRenderableWidget(
                 Button.builder(Component.literal(previewBtnLabel()), b -> {
                     this.showFullSample = !this.showFullSample;
                     b.setMessage(Component.literal(previewBtnLabel()));
-                }).bounds(panelX + 174, panelY + 4, 66, 17).build()
+                }).bounds(x1, panelY + 4, previewW, 17).build()
         );
+        x1 += previewW + gap1;
 
         this.gridBtn = this.addRenderableWidget(
                 Button.builder(Component.literal(gridBtnLabel()), b -> {
                     this.showGrid = !this.showGrid;
                     b.setMessage(Component.literal(gridBtnLabel()));
-                }).bounds(panelX + 243, panelY + 4, 34, 17).build()
+                }).bounds(x1, panelY + 4, gridW, 17).build()
         );
+        x1 += gridW + gap1;
 
         this.addRenderableWidget(
                 Button.builder(Component.literal("⇅"), b -> {
                     this.toolbarAtTop = !this.toolbarAtTop;
                     this.clearWidgets();
                     this.init();
-                }).bounds(panelX + 280, panelY + 4, 20, 17).build()
+                }).bounds(x1, panelY + 4, flipBtnW, 17).build()
         );
+
+        int gap2 = 3;
+        int avail2 = innerW - gap2 * 3;
+        int avoidW = Math.round(avail2 * 0.31f);
+        int resetW = Math.round(avail2 * 0.22f);
+        int saveW = Math.round(avail2 * 0.24f);
+        int cancelW = avail2 - avoidW - resetW - saveW;
 
         this.avoidEffectsBtn = this.addRenderableWidget(
                 Button.builder(Component.literal(avoidEffectsLabel()), b -> {
                     this.avoidEffectsDraft = !this.avoidEffectsDraft;
                     b.setMessage(Component.literal(avoidEffectsLabel()));
-                }).bounds(panelX + 4, panelY + 24, 92, 17).build()
+                }).bounds(innerX, panelY + 24, avoidW, 17).build()
         );
 
         this.addRenderableWidget(
                 Button.builder(Component.literal("§6⌖ รีเซ็ต"), b -> resetCurrentOrAll())
-                        .bounds(panelX + 99, panelY + 24, 66, 17).build()
+                        .bounds(innerX + avoidW + gap2, panelY + 24, resetW, 17).build()
         );
 
         this.addRenderableWidget(
                 Button.builder(Component.literal("§a✔ บันทึก"), b -> saveAndClose())
-                        .bounds(panelX + 168, panelY + 24, 68, 17).build()
+                        .bounds(innerX + avoidW + resetW + gap2 * 2, panelY + 24, saveW, 17).build()
         );
 
         this.addRenderableWidget(
                 Button.builder(Component.literal("§c✖ ยกเลิก"), b -> onClose())
-                        .bounds(panelX + 239, panelY + 24, 61, 17).build()
+                        .bounds(innerX + avoidW + resetW + saveW + gap2 * 3, panelY + 24, cancelW, 17).build()
         );
     }
 
@@ -172,16 +230,28 @@ public class HudLayoutEditorScreen extends Screen {
     }
 
     private void saveAndClose() {
-        AnonymousTranslatorConfig.get().hudAvoidEffects = this.avoidEffectsDraft;
-        UiLayoutManager.applyStatusHudLayout(this.statusDraft, true);
-        UiLayoutManager.applyInspectorHudLayout(this.inspectorDraft, true);
-        if (this.onSavedAvoidEffects != null) {
-            this.onSavedAvoidEffects.accept(this.avoidEffectsDraft);
-        }
-        if (this.minecraft != null && this.minecraft.player != null) {
-            this.minecraft.player.sendSystemMessage(
-                    TextLayout.preservedLiteral("§a[AnonymousTranslator] ✔ บันทึกตำแหน่งและขนาด HUD เรียบร้อยแล้ว!")
-            );
+        if (this.persistImmediately) {
+            AnonymousTranslatorConfig.get().hudAvoidEffects = this.avoidEffectsDraft;
+            UiLayoutManager.applyStatusHudLayout(this.statusDraft, true);
+            UiLayoutManager.applyInspectorHudLayout(this.inspectorDraft, true);
+            if (this.onDraftSaved != null) {
+                this.onDraftSaved.accept(new HudDraftResult(
+                        copyHudLayout(this.statusDraft),
+                        copyHudLayout(this.inspectorDraft),
+                        this.avoidEffectsDraft
+                ));
+            }
+            if (this.minecraft != null && this.minecraft.player != null) {
+                this.minecraft.player.sendSystemMessage(
+                        TextLayout.preservedLiteral("§a[AnonymousTranslator] ✔ บันทึกตำแหน่งและขนาด HUD เรียบร้อยแล้ว!")
+                );
+            }
+        } else if (this.onDraftSaved != null) {
+            this.onDraftSaved.accept(new HudDraftResult(
+                    copyHudLayout(this.statusDraft),
+                    copyHudLayout(this.inspectorDraft),
+                    this.avoidEffectsDraft
+            ));
         }
         onClose();
     }
@@ -390,7 +460,7 @@ public class HudLayoutEditorScreen extends Screen {
             );
         }
 
-        int panelW = 304;
+        int panelW = toolbarWidth();
         int panelX = (this.width - panelW) / 2;
         int panelY = this.toolbarAtTop ? 8 : Math.max(8, this.height - 52);
 
@@ -407,7 +477,8 @@ public class HudLayoutEditorScreen extends Screen {
                     active.anchor, active.offsetX, active.offsetY, active.scale
             );
             int infoY = this.toolbarAtTop ? (panelY + 49) : (panelY - 12);
-            graphics.drawCenteredString(this.font, infoLine, this.width / 2, infoY, 0xFFFFFF);
+            String fitted = fitByWidth(this.font, infoLine, Math.max(80, this.width - 12));
+            graphics.drawCenteredString(this.font, fitted, this.width / 2, infoY, 0xFFFFFF);
         } finally {
             TranslationManager.popSkipLiterals();
         }
@@ -450,5 +521,15 @@ public class HudLayoutEditorScreen extends Screen {
 
     private static boolean insideRect(int mx, int my, UiLayoutManager.HudRect r) {
         return mx >= r.x() && mx < r.x() + r.width() && my >= r.y() && my < r.y() + r.height();
+    }
+
+    private static String fitByWidth(Font font, String s, int maxPx) {
+        if (s == null) return "";
+        if (maxPx <= 12 || font.width(s) <= maxPx) {
+            return s;
+        }
+        int ellW = font.width("...");
+        String sub = font.plainSubstrByWidth(s, Math.max(8, maxPx - ellW));
+        return sub.length() < s.length() ? (sub + "...") : sub;
     }
 }

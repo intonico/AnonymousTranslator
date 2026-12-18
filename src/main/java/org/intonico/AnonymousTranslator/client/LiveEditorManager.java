@@ -1,5 +1,3 @@
-// --- START OF FILE main/java/org/intonico/anonymoustranslator/client/LiveEditorManager.java ---
-
 package org.intonico.anonymoustranslator.client;
 
 import java.util.ArrayList;
@@ -21,6 +19,7 @@ import org.intonico.anonymoustranslator.TranslationManager;
 public final class LiveEditorManager {
 
     private static final Pattern MC_FORMAT_TOKEN = Pattern.compile("%(?:(\\d+)\\$)?([A-Za-z%]|$)");
+    private static final Pattern STRIP_CODES = Pattern.compile("§x(?:§[0-9a-fA-F]){6}|§[0-9a-fk-orxKORX]");
 
     public record EditableLine(
             String label,
@@ -64,28 +63,44 @@ public final class LiveEditorManager {
     public static void captureGeneralTooltip(List<Component> rawLines) {
         if (rawLines == null || rawLines.isEmpty()) return;
         long now = System.currentTimeMillis();
-        String firstRaw = safePlainString(rawLines.get(0));
 
-        if ((now - lastItemCaptureMs) < 150L && isSameAsLastItemTooltip(firstRaw)) {
+        if ((now - lastItemCaptureMs) < 250L && isSameAsLastItemTooltip(rawLines)) {
+            lastCaptureUpdateMs = now;
             return;
         }
 
+        List<Component> filtered = new ArrayList<>(rawLines.size());
+        TranslationManager.pushSkipLiterals();
+        try {
+            for (Component comp : rawLines) {
+                if (comp == null || TextLayout.isPreserved(comp)) continue;
+                String raw = comp.getString();
+                if (raw == null || raw.isBlank()) continue;
+                if (raw.contains("AnonymousTranslator Inspector")) continue;
+                filtered.add(comp);
+            }
+        } finally {
+            TranslationManager.popSkipLiterals();
+        }
+        if (filtered.isEmpty()) {
+            return;
+        }
+
+        String firstRaw = safePlainString(filtered.get(0));
         lastCaptureUpdateMs = now;
-        String fingerprint = "GEN|" + firstRaw + "|" + rawLines.size() + "|" + TranslationManager.layoutGeneration();
+        String fingerprint = "GEN|" + firstRaw + "|" + filtered.size() + "|" + TranslationManager.layoutGeneration();
         if (fingerprint.equals(lastFingerprint) && !lastLines.isEmpty()) {
             return;
         }
         lastFingerprint = fingerprint;
 
-        List<EditableLine> out = new ArrayList<>();
+        List<EditableLine> out = new ArrayList<>(filtered.size());
         int idx = 1;
         TranslationManager.pushSkipLiterals();
         try {
-            for (Component comp : rawLines) {
-                if (comp == null) continue;
+            for (Component comp : filtered) {
                 String raw = comp.getString();
                 if (raw == null || raw.isBlank()) continue;
-
                 EditableLine entry = buildLineEntry("ข้อความ #" + (idx++), comp, raw);
                 if (entry != null) {
                     out.add(entry);
@@ -103,7 +118,7 @@ public final class LiveEditorManager {
         if (rawLines == null || rawLines.isEmpty()) return;
         List<Component> asComp = new ArrayList<>(rawLines.size());
         for (FormattedCharSequence seq : rawLines) {
-            if (seq != null) {
+            if (seq != null && !TextLayout.isPreserved(seq)) {
                 asComp.add(TextLayout.orderedToText(seq, Style.EMPTY));
             }
         }
@@ -112,25 +127,55 @@ public final class LiveEditorManager {
         }
     }
 
-    private static boolean isSameAsLastItemTooltip(String firstRaw) {
-        if (firstRaw == null || firstRaw.isBlank()) {
+    private static boolean isSameAsLastItemTooltip(List<Component> rawLines) {
+        if (rawLines == null || rawLines.isEmpty()) {
             return false;
         }
-        String cleanFirst = firstRaw.trim();
-        if (!lastItemFirstRaw.isEmpty() && cleanFirst.equals(lastItemFirstRaw.trim())) {
+        String firstRaw = safePlainString(rawLines.get(0));
+        String cleanFirst = normalizeCompare(firstRaw);
+        if (cleanFirst.isEmpty()) {
+            return false;
+        }
+
+        String normLastFirst = normalizeCompare(lastItemFirstRaw);
+        if (!normLastFirst.isEmpty() && cleanFirst.equals(normLastFirst)) {
             return true;
         }
+
         List<EditableLine> current = lastLines;
         if (current != null && !current.isEmpty()) {
             EditableLine head = current.get(0);
-            if (head.originalText() != null && cleanFirst.equals(head.originalText().trim())) {
+            String headOrig = normalizeCompare(head.originalText());
+            String headTrans = normalizeCompare(head.currentTranslation());
+            if ((!headOrig.isEmpty() && cleanFirst.equals(headOrig))
+                    || (!headTrans.isEmpty() && cleanFirst.equals(headTrans))) {
                 return true;
             }
-            if (head.currentTranslation() != null && cleanFirst.equals(head.currentTranslation().trim())) {
-                return true;
+
+            if (rawLines.size() >= 2) {
+                StringBuilder joined = new StringBuilder();
+                int limit = Math.min(rawLines.size(), 4);
+                for (int i = 0; i < limit; i++) {
+                    String s = normalizeCompare(safePlainString(rawLines.get(i))).replace(" ", "");
+                    if (!s.isEmpty()) joined.append(s);
+                }
+                String compactJoined = joined.toString();
+                String compactOrig = headOrig.replace(" ", "");
+                String compactTrans = headTrans.replace(" ", "");
+                if ((!compactTrans.isEmpty() && compactTrans.length() >= 4 && compactJoined.startsWith(compactTrans))
+                        || (!compactOrig.isEmpty() && compactOrig.length() >= 4 && compactJoined.startsWith(compactOrig))) {
+                    return true;
+                }
             }
         }
         return false;
+    }
+
+    private static String normalizeCompare(String s) {
+        if (s == null || s.isEmpty()) return "";
+        String stripped = ComponentTranslator.stripSpanTags(s);
+        stripped = STRIP_CODES.matcher(stripped).replaceAll("");
+        return stripped.replaceAll("\\s+", " ").trim();
     }
 
     public static List<EditableLine> buildEditableLines(ItemStack stack, List<Component> originalLines) {
@@ -166,7 +211,7 @@ public final class LiveEditorManager {
             int descIdx = 1;
             for (int i = 1; i < originalLines.size(); i++) {
                 Component comp = originalLines.get(i);
-                if (comp == null) continue;
+                if (comp == null || TextLayout.isPreserved(comp)) continue;
 
                 String raw = comp.getString();
                 if (raw == null || raw.isBlank()) continue;

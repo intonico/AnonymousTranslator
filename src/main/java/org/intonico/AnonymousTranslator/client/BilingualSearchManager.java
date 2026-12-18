@@ -1,5 +1,3 @@
-// --- START OF FILE main/java/org/intonico/anonymoustranslator/client/BilingualSearchManager.java ---
-
 package org.intonico.anonymoustranslator.client;
 
 import java.lang.ref.WeakReference;
@@ -679,7 +677,17 @@ public final class BilingualSearchManager {
                 sb.append(resolved);
                 anyEnglish = true;
             } else {
-                sb.append(comp.getString());
+                String rendered = comp.getString();
+                String reversed = TranslationManager.lookupEnglishForTranslated(rendered);
+                if (reversed != null && !reversed.isBlank()) {
+                    sb.append(reversed);
+                    anyEnglish = true;
+                } else if (tc.getArgs().length == 0 && tc.getFallback() != null && !tc.getFallback().isBlank()) {
+                    sb.append(tc.getFallback());
+                    anyEnglish = true;
+                } else {
+                    sb.append(rendered);
+                }
             }
         } else if (comp.getContents() instanceof LiteralContents lit) {
             String raw = lit.text();

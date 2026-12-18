@@ -1,5 +1,3 @@
-// --- START OF FILE main/java/org/intonico/anonymoustranslator/client/GlossaryScreen.java ---
-
 package org.intonico.anonymoustranslator.client;
 
 import java.util.ArrayList;
@@ -45,6 +43,7 @@ public class GlossaryScreen extends Screen {
     private String searchDraft = "";
     private String enDraft = "";
     private String thDraft = "";
+    private String pendingFocusId = "search";
     private String statusText = "";
 
     private EditBox searchBox;
@@ -159,13 +158,35 @@ public class GlossaryScreen extends Screen {
 
         updateButtonsState();
         recomputeMaxScroll();
-        this.setInitialFocus(this.searchBox);
+        restoreFocusAfterInit();
     }
 
     private void syncDraftsFromBoxes() {
         if (this.searchBox != null) this.searchDraft = this.searchBox.getValue();
         if (this.enBox != null) this.enDraft = this.enBox.getValue();
         if (this.thBox != null) this.thDraft = this.thBox.getValue();
+    }
+
+    private String captureFocusId() {
+        GuiEventListener f = this.getFocused();
+        if (f == this.enBox) return "en";
+        if (f == this.thBox) return "th";
+        if (f == this.searchBox) return "search";
+        return null;
+    }
+
+    private void restoreFocusAfterInit() {
+        String id = this.pendingFocusId;
+        this.pendingFocusId = null;
+        EditBox target = switch (id != null ? id : "") {
+            case "en" -> this.enBox;
+            case "th" -> this.thBox;
+            case "search" -> this.searchBox;
+            default -> null;
+        };
+        if (target != null) {
+            this.setInitialFocus(target);
+        }
     }
 
     private void toggleMode() {
@@ -178,6 +199,7 @@ public class GlossaryScreen extends Screen {
         this.listDragging = false;
         this.listDragMoved = false;
         this.pendingClickIndex = -1;
+        this.pendingFocusId = "search";
         this.statusText = "";
         reloadRows();
         this.clearWidgets();
@@ -322,6 +344,7 @@ public class GlossaryScreen extends Screen {
     }
 
     private void relayoutWindow() {
+        this.pendingFocusId = captureFocusId();
         syncDraftsFromBoxes();
         this.clearWidgets();
         this.setFocused(null);
@@ -446,12 +469,14 @@ public class GlossaryScreen extends Screen {
             saveOrAddTerm();
             return true;
         }
-        if ((keyCode == 264 || keyCode == 265) && !filtered.isEmpty()) {
+        if ((keyCode == 264 || keyCode == 265 || keyCode == 266 || keyCode == 267) && !filtered.isEmpty()) {
+            int step = (keyCode == 266 || keyCode == 267) ? 7 : 1;
+            boolean down = (keyCode == 264 || keyCode == 267);
             int nextIdx;
             if (this.selectedIndex < 0 || this.selectedIndex >= filtered.size()) {
-                nextIdx = (keyCode == 264) ? 0 : (filtered.size() - 1);
+                nextIdx = down ? 0 : (filtered.size() - 1);
             } else {
-                int delta = (keyCode == 264) ? 1 : -1;
+                int delta = down ? step : -step;
                 nextIdx = Math.max(0, Math.min(filtered.size() - 1, this.selectedIndex + delta));
             }
             selectListRow(nextIdx);

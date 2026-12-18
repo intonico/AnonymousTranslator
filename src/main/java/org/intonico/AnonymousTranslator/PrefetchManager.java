@@ -1,5 +1,3 @@
-// --- START OF FILE main/java/org/intonico/anonymoustranslator/PrefetchManager.java ---
-
 package org.intonico.anonymoustranslator;
 
 import java.util.ArrayList;
@@ -151,6 +149,7 @@ public final class PrefetchManager {
             ));
         }
 
+        int startEpoch = TranslationManager.cacheEpoch();
         SHOULD_CANCEL = false;
         client.player.sendSystemMessage(TextLayout.preservedLiteral("§e[AnonymousTranslator] 🔍 กำลังสแกนหาข้อความ (" + label + ")..."));
 
@@ -159,7 +158,7 @@ public final class PrefetchManager {
 
             WORKER.execute(() -> {
                 try {
-                    runPrefetchProcess(client, snapshot, scope, cleanMod, aiOnly, label);
+                    runPrefetchProcess(client, snapshot, scope, cleanMod, aiOnly, label, startEpoch, targetGoogleLang);
                 } catch (Exception e) {
                     AnonymousTranslator.LOGGER.error("[{}] เกิดข้อผิดพลาดขณะทำการ Prefetch", AnonymousTranslator.DISPLAY_NAME, e);
                     sendChat(client, "§c[AnonymousTranslator] การแปลล่วงหน้าขัดข้อง: " + e.getMessage());
@@ -244,8 +243,15 @@ public final class PrefetchManager {
             Scope scope,
             String mod,
             boolean aiOnly,
-            String label
+            String label,
+            int startEpoch,
+            String targetLang
     ) throws Exception {
+        if (!TranslationManager.isCacheContextValid(startEpoch, targetLang)) {
+            sendChat(client, "§e[AnonymousTranslator] ⏹ หยุดการแปลล่วงหน้าอัตโนมัติ (มีการเปลี่ยนภาษาหรือล้างแคชระหว่างทำงาน)");
+            return;
+        }
+
         PrefetchScanner.ScanResult scan = PrefetchScanner.scan(snapshot, scope, mod);
         List<PrefetchScanner.PrefetchItem> items = new ArrayList<>(scan.items());
         int total = items.size();
@@ -278,17 +284,27 @@ public final class PrefetchManager {
         int skippedBatches = 0;
         int consecutiveHardFailures = 0;
         boolean abortedByLimit = false;
-        String targetLang = TranslationManager.getGoogleLang();
+        boolean abortedByContextChange = false;
 
         int i = 0;
         while (i < total) {
+            if (!TranslationManager.isCacheContextValid(startEpoch, targetLang)) {
+                abortedByContextChange = true;
+                break;
+            }
             if (SHOULD_CANCEL) {
                 sendChat(client, "§c[AnonymousTranslator] การแปลล่วงหน้าถูกยกเลิก (ประมวลผลไป " + completed + "/" + total + " ข้อความ)");
                 break;
             }
 
-            while (!SHOULD_CANCEL && TranslationManager.getActiveQueueSize() > 0) {
+            while (!SHOULD_CANCEL
+                    && TranslationManager.isCacheContextValid(startEpoch, targetLang)
+                    && TranslationManager.getActiveQueueSize() > 0) {
                 Thread.sleep(250L);
+            }
+            if (!TranslationManager.isCacheContextValid(startEpoch, targetLang)) {
+                abortedByContextChange = true;
+                break;
             }
             if (SHOULD_CANCEL) {
                 sendChat(client, "§c[AnonymousTranslator] การแปลล่วงหน้าถูกยกเลิก (ประมวลผลไป " + completed + "/" + total + " ข้อความ)");
@@ -303,8 +319,12 @@ public final class PrefetchManager {
             }
 
             if (!aiOnly && GoogleTranslator.isBackingOff() && !AICascadeManager.hasReadyNonGoogleProvider()) {
-                if (!waitOutBackoff(client, completed, total)) {
-                    sendChat(client, "§c[AnonymousTranslator] การแปลล่วงหน้าถูกยกเลิกขณะรอโควต้า (บันทึกแล้ว " + savedCount + " ข้อความ)");
+                if (!waitOutBackoff(client, completed, total, startEpoch, targetLang)) {
+                    if (!TranslationManager.isCacheContextValid(startEpoch, targetLang)) {
+                        abortedByContextChange = true;
+                    } else {
+                        sendChat(client, "§c[AnonymousTranslator] การแปลล่วงหน้าถูกยกเลิกขณะรอโควต้า (บันทึกแล้ว " + savedCount + " ข้อความ)");
+                    }
                     break;
                 }
                 continue;
@@ -322,6 +342,11 @@ public final class PrefetchManager {
             }
 
             List<AICascadeManager.BatchResult> roundResults = executePrefetchRound(roundChunks, targetLang, aiOnly);
+
+            if (!TranslationManager.isCacheContextValid(startEpoch, targetLang)) {
+                abortedByContextChange = true;
+                break;
+            }
 
             boolean allNull = true;
             for (AICascadeManager.BatchResult r : roundResults) {
@@ -355,6 +380,10 @@ public final class PrefetchManager {
             int prevCompleted = completed;
 
             for (int cIdx = 0; cIdx < roundChunks.size(); cIdx++) {
+                if (!TranslationManager.isCacheContextValid(startEpoch, targetLang)) {
+                    abortedByContextChange = true;
+                    break;
+                }
                 List<PrefetchScanner.PrefetchItem> currentChunk = roundChunks.get(cIdx);
                 AICascadeManager.BatchResult batchRes = roundResults.get(cIdx);
                 List<String> translatedList = (batchRes == null) ? null : batchRes.translations();
@@ -400,6 +429,10 @@ public final class PrefetchManager {
                 completed += currentChunk.size();
             }
 
+            if (abortedByContextChange) {
+                break;
+            }
+
             i = cursor;
 
             double elapsedSec = Math.max(0.5, (System.currentTimeMillis() - startMs) / 1000.0);
@@ -430,7 +463,12 @@ public final class PrefetchManager {
             Thread.sleep(pauseMs);
         }
 
-        if (savedCount > 0) {
+        if (abortedByContextChange) {
+            sendChat(client, "§e[AnonymousTranslator] ⏹ หยุดการแปลล่วงหน้าอัตโนมัติ (มีการเปลี่ยนภาษาหรือล้างแคชระหว่างทำงาน)");
+            return;
+        }
+
+        if (savedCount > 0 && TranslationManager.isCacheContextValid(startEpoch, targetLang)) {
             ComponentTranslator.clearMultiSpanCache();
             TextLayout.clearWrapCache();
             TranslationManager.bumpLayoutGeneration();
@@ -486,9 +524,14 @@ public final class PrefetchManager {
         return AICascadeManager.translateBatchDetailed(entriesBatch, targetLang);
     }
 
-    private static boolean waitOutBackoff(Minecraft client, int completed, int total) throws InterruptedException {
+    private static boolean waitOutBackoff(
+            Minecraft client, int completed, int total, int startEpoch, String targetLang
+    ) throws InterruptedException {
         long lastMsgMs = 0L;
-        while (!SHOULD_CANCEL && GoogleTranslator.isBackingOff() && !AICascadeManager.hasReadyNonGoogleProvider()) {
+        while (!SHOULD_CANCEL
+                && TranslationManager.isCacheContextValid(startEpoch, targetLang)
+                && GoogleTranslator.isBackingOff()
+                && !AICascadeManager.hasReadyNonGoogleProvider()) {
             long now = System.currentTimeMillis();
             if (now - lastMsgMs >= 3000L) {
                 lastMsgMs = now;
@@ -504,7 +547,7 @@ public final class PrefetchManager {
             }
             Thread.sleep(500L);
         }
-        return !SHOULD_CANCEL;
+        return !SHOULD_CANCEL && TranslationManager.isCacheContextValid(startEpoch, targetLang);
     }
 
     private static String formatEta(long sec) {

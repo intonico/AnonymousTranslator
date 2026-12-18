@@ -1,5 +1,3 @@
-// --- START OF FILE main/java/org/intonico/anonymoustranslator/ModFilterManager.java ---
-
 package org.intonico.anonymoustranslator;
 
 import java.lang.reflect.Method;
@@ -341,9 +339,5 @@ public final class ModFilterManager {
         }
         regex.append('$');
         return Pattern.compile(regex.toString()).matcher(target).matches();
-    }
-
-    public static boolean shouldRelayoutScreen(Screen screen) {
-        return false;
     }
 }

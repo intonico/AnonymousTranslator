@@ -122,7 +122,13 @@ public abstract class ChatHudMixin {
                 return thaiLines;
             }
         }
-        return ComponentRenderUtils.wrapComponents(translated, width, font);
+
+        TranslationManager.pushSkipLiterals();
+        try {
+            return ComponentRenderUtils.wrapComponents(translated, width, font);
+        } finally {
+            TranslationManager.popSkipLiterals();
+        }
     }
 
     @Unique

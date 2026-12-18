@@ -1,5 +1,6 @@
 package org.intonico.anonymoustranslator;
 
+import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -43,6 +44,13 @@ class AICascadeJsonParserTest {
     }
 
     @Test
+    void handlesTruncatedOneBasedResponseWithoutShiftingIndices() {
+        String raw = "{\"translations\":[{\"id\":1,\"text\":\"ดาบเหล็ก\"},{\"id\":2,\"text\":\"ขวานทอง\"},{\"id\":3,\"text\":\"พลั่วเพชร\"}]}";
+        List<String> result = AICascadeManager.parseJsonBatchResponse(raw, 4);
+        assertEquals(Arrays.asList("ดาบเหล็ก", "ขวานทอง", "พลั่วเพชร", null), result);
+    }
+
+    @Test
     void preservesDoubleBracePlaceholdersInsideJson() {
         String raw = "{\"translations\":[{\"id\":0,\"text\":\"สร้าง {{N0}} ดาเมจ {{AT0}}\"}]}";
         List<String> result = AICascadeManager.parseJsonBatchResponse(raw, 1);
@@ -62,11 +70,20 @@ class AICascadeJsonParserTest {
     }
 
     @Test
-    void normalizesTranslationTonesSafely() {
+    void normalizesTranslationTonesAndDetectsRetiredGeminiModels() {
         assertEquals("rpg", AICascadeManager.normalizeTone("RPG"));
         assertEquals("tech", AICascadeManager.normalizeTone(" Tech "));
         assertEquals("bilingual", AICascadeManager.normalizeTone("bilingual"));
         assertEquals("balanced", AICascadeManager.normalizeTone("unknown"));
         assertEquals("balanced", AICascadeManager.normalizeTone(null));
+
+        assertTrue(AICascadeManager.isRetiredGeminiModel("gemini-1.5-flash"));
+        assertTrue(AICascadeManager.isRetiredGeminiModel("gemini-2.0-flash"));
+        assertTrue(AICascadeManager.isRetiredGeminiModel("gemini-2.5-flash"));
+        assertTrue(AICascadeManager.isRetiredGeminiModel("gemini-2.5-pro"));
+        assertTrue(AICascadeManager.isRetiredGeminiModel("models/gemini-2.5-flash-preview-05-20"));
+        assertFalse(AICascadeManager.isRetiredGeminiModel("gemini-2.5-flash-lite"));
+        assertFalse(AICascadeManager.isRetiredGeminiModel("gemini-3.5-flash-lite"));
+        assertFalse(AICascadeManager.isRetiredGeminiModel("gemini-3.8-flash"));
     }
 }

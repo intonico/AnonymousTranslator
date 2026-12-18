@@ -107,9 +107,16 @@ public class ItemStackTooltipMixin {
             return;
         }
 
+        List<Component> workingLines = (!indexing && cfg.mergeTooltipSentences && originalLines.size() > 2)
+                ? anonymoustranslator$mergeSentenceLines(originalLines)
+                : originalLines;
+
+        if (!indexing) {
+            LiveEditorManager.captureItemTooltip(self, workingLines);
+        }
+
         boolean peeking = !indexing && AnonymousTranslatorKeybinds.isPeekActive();
         if (peeking) {
-            LiveEditorManager.captureItemTooltip(self, originalLines);
             List<Component> peekLines = new ArrayList<>(originalLines.size());
             if (englishTitle != null && !englishTitle.isBlank() && !englishTitle.equals(originalTitle)) {
                 peekLines.add(TextLayout.preservedLiteral(englishTitle).setStyle(originalLines.get(0).getStyle()));
@@ -133,14 +140,6 @@ public class ItemStackTooltipMixin {
         }
 
         boolean skipCustomTitle = self.hasCustomHoverName() && !cfg.translateCustomItemNames;
-
-        List<Component> workingLines = (!indexing && cfg.mergeTooltipSentences && originalLines.size() > 2)
-                ? anonymoustranslator$mergeSentenceLines(originalLines)
-                : originalLines;
-
-        if (!indexing) {
-            LiveEditorManager.captureItemTooltip(self, workingLines);
-        }
 
         List<Component> translatedLines = anonymoustranslator$translateLines(workingLines, skipCustomTitle);
         if (translatedLines == null || translatedLines.isEmpty()) {
